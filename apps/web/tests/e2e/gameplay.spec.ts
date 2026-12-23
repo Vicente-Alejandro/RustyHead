@@ -108,10 +108,12 @@ test("renders poker-club Lobby, real CC0 WebP cards, clean 6P table with zero da
     fullPage: true,
   });
 
-  // Verify instant client-side tab switching across all routes + Workshop real-card preview
+  // Verify instant client-side tab switching across all routes + Workshop real-card preview & 7-track Jukebox
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "Workshop" }).click();
   await expect(page.getByRole("heading", { name: "Table Workshop" })).toBeVisible();
+  await expect(page.getByText(/Club Jukebox \(7 tracks\)/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cueca de Cantina" })).toBeVisible();
   await page.waitForFunction(() => {
     const imgs = Array.from(document.querySelectorAll<HTMLImageElement>('img[src*="/cards/"]'));
     return imgs.length >= 6 && imgs.every((img) => img.complete && img.naturalWidth > 0);
