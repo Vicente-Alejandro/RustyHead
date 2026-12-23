@@ -5,7 +5,7 @@ import { ArrowRight, Flame, Keyboard, Layers } from "lucide-react";
 import { PlayingCard } from "@/components/PlayingCard";
 import { POWER_BADGES } from "@/lib/i18n";
 import { useProfileStore } from "@/store/useProfileStore";
-import { buildPresetRules, type Card, type CardPower } from "@/types/game";
+import { type Card, type CardPower } from "@/types/game";
 
 const SPECIAL_GALLERY: Array<{
   card: Card;
@@ -59,7 +59,6 @@ const SPECIAL_GALLERY: Array<{
 
 export default function RulesPage() {
   const locale = useProfileStore((s) => s.locale);
-  const allPowersRules = buildPresetRules("chaos_sobremesa");
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
@@ -147,12 +146,7 @@ export default function RulesPage() {
                 key={card.id}
                 className="flex items-center gap-4 rounded-xl border border-[rgba(212,168,87,0.2)] bg-[#18120e] p-3.5"
               >
-                <PlayingCard
-                  card={card}
-                  rules={allPowersRules}
-                  locale={locale}
-                  size="sm"
-                />
+                <PlayingCard card={card} locale={locale} size="sm" />
                 <div>
                   <h3 className="font-display text-base font-bold text-[#f4efe4]">
                     {locale === "es" ? titleEs : titleEn}

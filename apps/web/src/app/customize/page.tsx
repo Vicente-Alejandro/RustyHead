@@ -1,24 +1,45 @@
 "use client";
 
-import { Check, Coins, Lock, Volume2 } from "lucide-react";
+import {
+  Check,
+  CloudRain,
+  Coins,
+  Compass,
+  Crown,
+  Flame,
+  Lock,
+  Music,
+  Sparkles,
+  Volume2,
+} from "lucide-react";
 import { CardBackArt, PlayingCard } from "@/components/PlayingCard";
 import { audioEngine, type SoundCue } from "@/lib/audio";
 import {
   CARD_BACK_CATALOG,
   EMBLEM_CATALOG,
   FELT_CATALOG,
+  type TableEmblemId,
 } from "@/lib/progression";
+import { type Card } from "@/types/game";
 import { useProfileStore } from "@/store/useProfileStore";
-import { buildPresetRules, type Card } from "@/types/game";
+
+const EMBLEM_ICONS: Record<TableEmblemId, typeof Crown> = {
+  crown_rust: Crown,
+  compass_rose: Compass,
+  flame_ten: Flame,
+  jester_mask: Sparkles,
+};
 
 const PREVIEW_CARD: Card = {
   id: 101,
-  rank: "ten",
-  suit: "spades",
+  rank: "king",
+  suit: "hearts",
   deck_index: 0,
 };
 
 const SOUND_TESTS: Array<{ cue: SoundCue; labelEn: string; labelEs: string }> = [
+  { cue: "ui_click", labelEn: "UI Click", labelEs: "Botón" },
+  { cue: "deal_riffle", labelEn: "Deal Riffle", labelEs: "Reparto" },
   { cue: "card_play", labelEn: "Card Snap", labelEs: "Carta" },
   { cue: "combo_slam", labelEn: "Combo Slam", labelEs: "Combo" },
   { cue: "burn_pile", labelEn: "10 Burn", labelEs: "Quema 10" },
@@ -30,19 +51,27 @@ export default function CustomizePage() {
   const locale = useProfileStore((s) => s.locale);
   const profile = useProfileStore((s) => s.profile);
   const volume = useProfileStore((s) => s.volume);
+  const musicVolume = useProfileStore((s) => s.musicVolume);
+  const ambienceVolume = useProfileStore((s) => s.ambienceVolume);
+  const musicEnabled = useProfileStore((s) => s.musicEnabled);
+  const ambienceEnabled = useProfileStore((s) => s.ambienceEnabled);
+  const sfxEnabled = useProfileStore((s) => s.sfxEnabled);
   const muted = useProfileStore((s) => s.muted);
   const setVolume = useProfileStore((s) => s.setVolume);
+  const setMusicVolume = useProfileStore((s) => s.setMusicVolume);
+  const setAmbienceVolume = useProfileStore((s) => s.setAmbienceVolume);
+  const toggleMusic = useProfileStore((s) => s.toggleMusic);
+  const toggleAmbience = useProfileStore((s) => s.toggleAmbience);
+  const toggleSfx = useProfileStore((s) => s.toggleSfx);
   const equipOrBuyFelt = useProfileStore((s) => s.equipOrBuyFelt);
   const equipOrBuyCardBack = useProfileStore((s) => s.equipOrBuyCardBack);
   const equipOrBuyEmblem = useProfileStore((s) => s.equipOrBuyEmblem);
 
   const activeFelt =
     FELT_CATALOG.find((f) => f.id === profile.equippedFelt) ?? FELT_CATALOG[0]!;
-  const rules = buildPresetRules("chilean_classic");
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[rgba(212,168,87,0.2)] pb-5">
         <div>
           <h1 className="font-display text-3xl font-extrabold tracking-tight text-[#f4efe4] sm:text-4xl">
@@ -50,8 +79,8 @@ export default function CustomizePage() {
           </h1>
           <p className="mt-1.5 text-sm text-[#cbbda3]">
             {locale === "es"
-              ? "Personaliza el paño, los dorsos vectoriales y prueba la acústica sintética."
-              : "Customize your baize felt, engraved SVG card backs, and procedural tabletop acoustics."}
+              ? "Personaliza el paño, los dorsos grabados y el paisaje sonoro del club."
+              : "Customize your baize felt, engraved card backs, and cantina soundscape."}
           </p>
         </div>
 
@@ -66,42 +95,42 @@ export default function CustomizePage() {
         </div>
       </div>
 
-      {/* Live Preview Stage */}
-      <section
-        aria-label="Equipped table preview"
-        className="table-felt-surface mt-6 flex flex-col items-center justify-center gap-4 overflow-hidden rounded-2xl border border-[#d4a857]/35 px-6 py-8 shadow-2xl sm:flex-row sm:gap-10"
-        style={
-          {
-            "--felt-center": activeFelt.centerColor,
-            "--felt-edge": activeFelt.edgeColor,
-          } as React.CSSProperties
-        }
-      >
-        <div className="relative z-10 flex items-center gap-4">
-          <div className="-rotate-6">
-            <PlayingCard
-              faceDown
-              backId={profile.equippedCardBack}
-              size="md"
-              locale={locale}
-            />
+      {/* Live Preview Stage wrapped in authentic leather rail & wool baize */}
+      <section aria-label="Equipped table preview" className="mt-6">
+        <div className="poker-table-rail !rounded-3xl !p-3 sm:!p-4">
+          <div className="poker-table-bezel !rounded-2xl">
+            <div
+              className="poker-preview-felt flex flex-col items-center justify-center gap-5 rounded-[14px] px-6 py-8 sm:flex-row sm:gap-10"
+              style={
+                {
+                  "--felt-center": activeFelt.centerColor,
+                  "--felt-edge": activeFelt.edgeColor,
+                } as React.CSSProperties
+              }
+            >
+              <div className="relative z-10 flex items-center gap-4">
+                <div className="-rotate-6">
+                  <PlayingCard
+                    faceDown
+                    backId={profile.equippedCardBack}
+                    size="md"
+                    locale={locale}
+                  />
+                </div>
+                <div className="rotate-6">
+                  <PlayingCard card={PREVIEW_CARD} size="md" locale={locale} />
+                </div>
+              </div>
+              <div className="relative z-10 text-center sm:text-left">
+                <p className="font-display text-xl font-bold text-[#f4efe4]">
+                  {locale === "es" ? activeFelt.nameEs : activeFelt.nameEn}
+                </p>
+                <p className="mt-1 max-w-sm text-xs text-[#dfd3bc]">
+                  {locale === "es" ? activeFelt.descEs : activeFelt.descEn}
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="rotate-6">
-            <PlayingCard
-              card={PREVIEW_CARD}
-              rules={rules}
-              size="md"
-              locale={locale}
-            />
-          </div>
-        </div>
-        <div className="relative z-10 text-center sm:text-left">
-          <p className="font-display text-xl font-bold text-[#f4efe4]">
-            {locale === "es" ? activeFelt.nameEs : activeFelt.nameEn}
-          </p>
-          <p className="mt-1 max-w-sm text-xs text-[#dfd3bc]">
-            {locale === "es" ? activeFelt.descEs : activeFelt.descEn}
-          </p>
         </div>
       </section>
 
@@ -196,7 +225,7 @@ export default function CustomizePage() {
                         : "cursor-not-allowed border-[rgba(212,168,87,0.14)] bg-[#140f0c]"
                 }`}
               >
-                <div className="h-[116px] w-[82px]">
+                <div className="h-[116px] w-[82px] overflow-hidden rounded-[7px] shadow-[0_6px_14px_rgba(0,0,0,0.5)]">
                   <CardBackArt backId={back.id} />
                 </div>
                 <p className="mt-3 text-sm font-bold text-[#f4efe4]">
@@ -218,7 +247,7 @@ export default function CustomizePage() {
                   ) : (
                     <span className="inline-flex items-center gap-1 font-mono-tabular text-[#d4a857]">
                       <Lock className="h-3 w-3" aria-hidden="true" />
-                      {back.cost}
+                      {back.cost} {locale === "es" ? "Fichas" : "Chips"}
                     </span>
                   )}
                 </div>
@@ -228,14 +257,22 @@ export default function CustomizePage() {
         </div>
       </section>
 
-      {/* Emblems + Foley Audio Mixer */}
+      {/* Emblems + 3-Channel Soundscape & Foley Mixer */}
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-[rgba(212,168,87,0.22)] bg-[#18120e] p-5">
-          <h2 className="font-display text-xl font-bold text-[#f4efe4]">
-            {locale === "es" ? "Emblemas de Jugador" : "Player Crests"}
-          </h2>
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
+        <section className="flex flex-col justify-between rounded-2xl border border-[rgba(212,168,87,0.22)] bg-[#18120e] p-5">
+          <div>
+            <h2 className="font-display text-xl font-bold text-[#f4efe4]">
+              {locale === "es" ? "Emblemas de Jugador" : "Player Crests"}
+            </h2>
+            <p className="mt-1 text-xs text-[#cbbda3]">
+              {locale === "es"
+                ? "Medallones de bronce grabados para tu perfil y mesa."
+                : "Engraved brass medallions displayed on your profile and seat."}
+            </p>
+          </div>
+          <div className="mt-4 grid flex-1 grid-cols-2 gap-3">
             {EMBLEM_CATALOG.map((emb) => {
+              const Icon = EMBLEM_ICONS[emb.id];
               const unlocked = profile.unlockedEmblems.includes(emb.id);
               const equipped = profile.equippedEmblem === emb.id;
               const canAfford = profile.chips >= emb.cost;
@@ -245,22 +282,51 @@ export default function CustomizePage() {
                   type="button"
                   onClick={() => equipOrBuyEmblem(emb.id)}
                   disabled={!unlocked && !canAfford}
-                  className={`flex items-center justify-between rounded-lg border px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
+                  className={`flex min-h-[106px] flex-col items-start justify-between rounded-xl border p-3.5 text-left transition-colors ${
                     equipped
                       ? "border-[#d4a857] bg-[#2a1e14] text-[#f4efe4]"
                       : unlocked
-                        ? "border-[rgba(212,168,87,0.2)] bg-[#140f0c] text-[#dfd3bc] hover:border-[#d4a857]/50"
+                        ? "border-[rgba(212,168,87,0.22)] bg-[#140f0c] text-[#dfd3bc] hover:border-[#d4a857]/55"
                         : canAfford
-                          ? "border-[rgba(212,168,87,0.25)] bg-[#140f0c] text-[#d4a857]"
+                          ? "border-[rgba(212,168,87,0.28)] bg-[#140f0c] text-[#f4efe4] hover:border-[#d4a857]"
                           : "cursor-not-allowed border-[rgba(212,168,87,0.14)] bg-[#120e0b] text-[#a9987d]"
                   }`}
                 >
-                  <span>{locale === "es" ? emb.nameEs : emb.nameEn}</span>
-                  {equipped ? (
-                    <Check className="h-4 w-4 text-[#86efac]" aria-hidden="true" />
-                  ) : unlocked ? null : (
-                    <span className="font-mono-tabular">{emb.cost}</span>
-                  )}
+                  <div className="flex w-full items-center justify-between">
+                    <span
+                      className={`flex h-9 w-9 items-center justify-center rounded-full border ${
+                        equipped
+                          ? "border-[#e2bd72] bg-[#3a2614] text-[#e2bd72]"
+                          : "border-[#d4a857]/35 bg-[#211710] text-[#d4a857]"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    {equipped ? (
+                      <Check className="h-4 w-4 text-[#86efac]" aria-hidden="true" />
+                    ) : null}
+                  </div>
+                  <div className="mt-3 w-full">
+                    <p className="text-xs font-bold text-[#f4efe4]">
+                      {locale === "es" ? emb.nameEs : emb.nameEn}
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-semibold">
+                      {equipped ? (
+                        <span className="text-[#86efac]">
+                          {locale === "es" ? "Equipado" : "Equipped"}
+                        </span>
+                      ) : unlocked ? (
+                        <span className="text-[#d4a857]">
+                          {locale === "es" ? "Equipar" : "Equip"}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-mono-tabular text-[#d4a857]">
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          {emb.cost} {locale === "es" ? "Fichas" : "Chips"}
+                        </span>
+                      )}
+                    </p>
+                  </div>
                 </button>
               );
             })}
@@ -270,30 +336,95 @@ export default function CustomizePage() {
         <section className="rounded-2xl border border-[rgba(212,168,87,0.22)] bg-[#18120e] p-5">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-xl font-bold text-[#f4efe4]">
-              {locale === "es" ? "Mesa de Sonido Web Audio" : "Procedural Foley Mixer"}
+              {locale === "es" ? "Música, Ambiente y Foley" : "Music, Ambience & Foley"}
             </h2>
             <Volume2 className="h-5 w-5 text-[#d4a857]" aria-hidden="true" />
           </div>
 
-          <div className="mt-4">
-            <div className="flex items-center justify-between text-xs text-[#cbbda3]">
-              <label htmlFor="audio-volume-slider">
-                {locale === "es" ? "Volumen Maestro" : "Master Volume"}
-              </label>
-              <span className="font-mono-tabular text-[#f4efe4]">
-                {muted ? "0%" : `${Math.round(volume * 100)}%`}
-              </span>
+          <div className="mt-4 space-y-3.5">
+            <div>
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={toggleMusic}
+                  className={`flex items-center gap-1.5 font-semibold ${
+                    musicEnabled ? "text-[#f4efe4]" : "text-[#9e8e74] line-through"
+                  }`}
+                >
+                  <Music className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                  {locale === "es" ? "Música de Cantina" : "Cantina Music"}
+                </button>
+                <span className="font-mono-tabular text-[#cbbda3]">
+                  {muted || !musicEnabled ? "OFF" : `${Math.round(musicVolume * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted || !musicEnabled ? 0 : musicVolume}
+                onChange={(e) => setMusicVolume(Number.parseFloat(e.target.value))}
+                aria-label={locale === "es" ? "Volumen de música" : "Music volume"}
+                className="brass-slider mt-1.5 w-full"
+              />
             </div>
-            <input
-              id="audio-volume-slider"
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={muted ? 0 : volume}
-              onChange={(e) => setVolume(Number.parseFloat(e.target.value))}
-              className="brass-slider mt-3 w-full"
-            />
+
+            <div>
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={toggleAmbience}
+                  className={`flex items-center gap-1.5 font-semibold ${
+                    ambienceEnabled ? "text-[#f4efe4]" : "text-[#9e8e74] line-through"
+                  }`}
+                >
+                  <CloudRain className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                  {locale === "es" ? "Sonido Ambiental de Sala" : "Room Ambience"}
+                </button>
+                <span className="font-mono-tabular text-[#cbbda3]">
+                  {muted || !ambienceEnabled ? "OFF" : `${Math.round(ambienceVolume * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted || !ambienceEnabled ? 0 : ambienceVolume}
+                onChange={(e) => setAmbienceVolume(Number.parseFloat(e.target.value))}
+                aria-label={locale === "es" ? "Volumen ambiental" : "Ambience volume"}
+                className="brass-slider mt-1.5 w-full"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={toggleSfx}
+                  className={`flex items-center gap-1.5 font-semibold ${
+                    sfxEnabled ? "text-[#f4efe4]" : "text-[#9e8e74] line-through"
+                  }`}
+                >
+                  <Volume2 className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                  {locale === "es" ? "Efectos de Cartas y UI" : "Card & UI Foley"}
+                </button>
+                <span className="font-mono-tabular text-[#cbbda3]">
+                  {muted || !sfxEnabled ? "OFF" : `${Math.round(volume * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted || !sfxEnabled ? 0 : volume}
+                onChange={(e) => setVolume(Number.parseFloat(e.target.value))}
+                aria-label={locale === "es" ? "Volumen de efectos" : "SFX volume"}
+                className="brass-slider mt-1.5 w-full"
+              />
+            </div>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
