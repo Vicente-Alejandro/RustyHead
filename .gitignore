@@ -12,6 +12,7 @@ apps/web/playwright-report/
 *.tsbuildinfo
 
 # Environment & OS
+.cache/
 .env
 .env.local
 .DS_Store
