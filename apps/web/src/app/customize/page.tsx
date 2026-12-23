@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import {
   Check,
   CloudRain,
@@ -9,11 +10,12 @@ import {
   Flame,
   Lock,
   Music,
+  SkipForward,
   Sparkles,
   Volume2,
 } from "lucide-react";
 import { CardBackArt, PlayingCard } from "@/components/PlayingCard";
-import { audioEngine, type SoundCue } from "@/lib/audio";
+import { audioEngine, SOUNDTRACK_CATALOG, type SoundCue } from "@/lib/audio";
 import {
   CARD_BACK_CATALOG,
   EMBLEM_CATALOG,
@@ -69,6 +71,11 @@ export default function CustomizePage() {
 
   const activeFelt =
     FELT_CATALOG.find((f) => f.id === profile.equippedFelt) ?? FELT_CATALOG[0]!;
+  const currentTrack = useSyncExternalStore(
+    audioEngine.subscribeTrack,
+    audioEngine.getCurrentTrack,
+    () => null,
+  );
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
@@ -438,6 +445,47 @@ export default function CustomizePage() {
                 {locale === "es" ? s.labelEs : s.labelEn}
               </button>
             ))}
+          </div>
+
+          {/* 7-Track Club Jukebox Selector */}
+          <div className="mt-5 border-t border-[rgba(212,168,87,0.16)] pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold tracking-wide text-[#cbbda3] uppercase">
+                {locale === "es"
+                  ? "Rockola del Club (7 pistas)"
+                  : "Club Jukebox (7 tracks)"}
+              </p>
+              <button
+                type="button"
+                onClick={() => audioEngine.nextTrack()}
+                disabled={muted || !musicEnabled}
+                className="inline-flex items-center gap-1 rounded-md border border-[rgba(212,168,87,0.28)] bg-[#221912] px-2.5 py-1 text-[11px] font-semibold text-[#e2bd72] hover:border-[#d4a857] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <SkipForward className="h-3 w-3" aria-hidden="true" />
+                {locale === "es" ? "Siguiente" : "Next"}
+              </button>
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {SOUNDTRACK_CATALOG.map((track) => {
+                const isPlaying = currentTrack?.id === track.id;
+                return (
+                  <button
+                    key={track.id}
+                    type="button"
+                    disabled={muted || !musicEnabled}
+                    onClick={() => audioEngine.selectTrack(track.id)}
+                    title={locale === "es" ? track.subtitleEs : track.subtitleEn}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      isPlaying
+                        ? "border-[#e2bd72] bg-[#312214] text-[#fff8e7]"
+                        : "border-[rgba(212,168,87,0.2)] bg-[#140f0c] text-[#cbbda3] hover:border-[#d4a857]/60 hover:text-[#f4efe4]"
+                    }`}
+                  >
+                    {track.title}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
       </div>

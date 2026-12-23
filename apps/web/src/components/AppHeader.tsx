@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -11,6 +11,7 @@ import {
   Globe,
   Music,
   Palette,
+  SkipForward,
   Sliders,
   Spade,
   Volume2,
@@ -23,6 +24,7 @@ import { useProfileStore } from "@/store/useProfileStore";
 
 /** Isolated mixer popover so AppHeader stays at minimal store subscriptions when closed. */
 function AudioMixerPopover({ locale }: { locale: Locale }) {
+  const muted = useProfileStore((s) => s.muted);
   const volume = useProfileStore((s) => s.volume);
   const musicVolume = useProfileStore((s) => s.musicVolume);
   const ambienceVolume = useProfileStore((s) => s.ambienceVolume);
@@ -36,15 +38,53 @@ function AudioMixerPopover({ locale }: { locale: Locale }) {
   const toggleAmbience = useProfileStore((s) => s.toggleAmbience);
   const toggleSfx = useProfileStore((s) => s.toggleSfx);
 
+  const currentTrack = useSyncExternalStore(
+    audioEngine.subscribeTrack,
+    audioEngine.getCurrentTrack,
+    () => null,
+  );
+
   return (
     <div
       role="dialog"
       aria-label={locale === "es" ? "Mezclador de audio" : "Audio Mixer"}
-      className="absolute top-12 right-0 z-50 w-64 rounded-xl border border-[#d4a857]/40 bg-[#18120e] p-4 shadow-2xl"
+      className="absolute top-12 right-0 z-50 w-72 rounded-xl border border-[#d4a857]/40 bg-[#18120e] p-4 shadow-2xl"
     >
       <p className="font-display text-sm font-bold text-[#f4efe4]">
         {locale === "es" ? "Ambiente y Sonido" : "Sound & Atmosphere"}
       </p>
+
+      {/* Now Playing Jukebox Bar */}
+      <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-[rgba(212,168,87,0.2)] bg-[#120d0a] px-2.5 py-2">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-semibold text-[#f4efe4]">
+            {currentTrack
+              ? currentTrack.title
+              : locale === "es"
+                ? "Rockola del Club (7 pistas)"
+                : "Club Jukebox (7 tracks)"}
+          </p>
+          <p className="truncate text-[10px] text-[#cbbda3]">
+            {currentTrack
+              ? locale === "es"
+                ? currentTrack.subtitleEs
+                : currentTrack.subtitleEn
+              : locale === "es"
+                ? "Rotación automática"
+                : "Auto-shuffling playlist"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => audioEngine.nextTrack()}
+          disabled={muted || !musicEnabled}
+          aria-label={locale === "es" ? "Siguiente pista" : "Next track"}
+          title={locale === "es" ? "Siguiente pista" : "Next track"}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[rgba(212,168,87,0.28)] bg-[#221811] text-[#e2bd72] transition-colors hover:border-[#d4a857] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
 
       <div className="mt-3 space-y-3">
         <div>
@@ -60,7 +100,7 @@ function AudioMixerPopover({ locale }: { locale: Locale }) {
               {locale === "es" ? "Música" : "Music"}
             </button>
             <span className="font-mono-tabular text-[#cbbda3]">
-              {musicEnabled ? `${Math.round(musicVolume * 100)}%` : "OFF"}
+              {muted || !musicEnabled ? "OFF" : `${Math.round(musicVolume * 100)}%`}
             </span>
           </div>
           <input
@@ -68,7 +108,7 @@ function AudioMixerPopover({ locale }: { locale: Locale }) {
             min={0}
             max={1}
             step={0.05}
-            value={musicEnabled ? musicVolume : 0}
+            value={muted || !musicEnabled ? 0 : musicVolume}
             onChange={(e) => setMusicVolume(Number.parseFloat(e.target.value))}
             aria-label={locale === "es" ? "Volumen de música" : "Music volume"}
             className="brass-slider mt-1.5 w-full"
@@ -88,7 +128,7 @@ function AudioMixerPopover({ locale }: { locale: Locale }) {
               {locale === "es" ? "Ambiente" : "Ambience"}
             </button>
             <span className="font-mono-tabular text-[#cbbda3]">
-              {ambienceEnabled ? `${Math.round(ambienceVolume * 100)}%` : "OFF"}
+              {muted || !ambienceEnabled ? "OFF" : `${Math.round(ambienceVolume * 100)}%`}
             </span>
           </div>
           <input
@@ -96,7 +136,7 @@ function AudioMixerPopover({ locale }: { locale: Locale }) {
             min={0}
             max={1}
             step={0.05}
-            value={ambienceEnabled ? ambienceVolume : 0}
+            value={muted || !ambienceEnabled ? 0 : ambienceVolume}
             onChange={(e) => setAmbienceVolume(Number.parseFloat(e.target.value))}
             aria-label={locale === "es" ? "Volumen ambiental" : "Ambience volume"}
             className="brass-slider mt-1.5 w-full"
@@ -116,7 +156,7 @@ function AudioMixerPopover({ locale }: { locale: Locale }) {
               {locale === "es" ? "Efectos" : "SFX"}
             </button>
             <span className="font-mono-tabular text-[#cbbda3]">
-              {sfxEnabled ? `${Math.round(volume * 100)}%` : "OFF"}
+              {muted || !sfxEnabled ? "OFF" : `${Math.round(volume * 100)}%`}
             </span>
           </div>
           <input
@@ -124,7 +164,7 @@ function AudioMixerPopover({ locale }: { locale: Locale }) {
             min={0}
             max={1}
             step={0.05}
-            value={sfxEnabled ? volume : 0}
+            value={muted || !sfxEnabled ? 0 : volume}
             onChange={(e) => setVolume(Number.parseFloat(e.target.value))}
             aria-label={locale === "es" ? "Volumen de efectos" : "SFX volume"}
             className="brass-slider mt-1.5 w-full"

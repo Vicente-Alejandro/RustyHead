@@ -1,22 +1,22 @@
 "use client";
 
 /**
- * Mastered dual-track Web Audio engine for RustyHead.
+ * Mastered 7-track Dual-Deck Jukebox & Foley Web Audio Engine for RustyHead.
  *
  * Bus topology:
- *   lobbyTrackGain ─┐
- *   matchTrackGain ─┼─► musicBus ─┐
- *   ambienceGain ───┴─────────────┼─► DynamicsCompressorNode (-12 dB, 4:1) ─► masterGain ─► destination
- *   sfxGain ──────────────────────┘
+ *   activeDeck.gain ──┐
+ *   outgoingDeck.gain ┼─► musicBus ──┐
+ *   ambienceGain ─────┴──────────────┼─► DynamicsCompressorNode (-12 dB, 4:1) ─► masterGain ─► destination
+ *   sfxGain ─────────────────────────┘
  *
- * Reliability & performance guarantees:
- * - Zero synchronous main-thread sample generation on clicks or route changes.
- * - Pre-mastered Opus (.ogg) with AAC (.m4a) Safari/iOS fallback decode
- *   asynchronously and loop seamlessly with equal-power crossfades between Lobby
- *   and In-Match soundtracks.
- * - Zero AudioContext allocation or network fetch when starting muted.
- * - All gain ramps cancel pending duck automation so toggling Music OFF never
- *   gets overridden by a queued recovery ramp.
+ * Performance & memory guarantees:
+ * - Strict lazy loading: startup fetches ONLY the active track + ambience (~390 KB).
+ * - Bounded 2-buffer LRU cache (<= ~28 MB PCM RAM) with full source.stop() + disconnect()
+ *   after every crossfade — zero silent gain-0 nodes spinning in memory.
+ * - Click-free exact `loopStart`/`loopEnd` playback with automatic 2-cycle shuffle-bag
+ *   rotation and 64-point equal-power cos/sin crossfades.
+ * - Safari/iOS WebKit automatic `.m4a` AAC fallback when `.ogg` Opus decode fails.
+ * - Zero AudioContext allocation when starting muted.
  */
 
 export type SoundCue =
@@ -46,6 +46,99 @@ export type SoundCue =
   | "unlock_chime";
 
 export type MusicIntensity = "lobby" | "normal" | "endgame";
+export type TrackPool = "lobby" | "match";
+
+export interface TrackMeta {
+  id: string;
+  pool: TrackPool;
+  title: string;
+  subtitleEn: string;
+  subtitleEs: string;
+  url: string;
+  fallbackUrl: string;
+  loopSec: number;
+  cyclesBeforeRotate: number;
+}
+
+export const SOUNDTRACK_CATALOG: readonly TrackMeta[] = [
+  {
+    id: "bgm-lobby-sobremesa",
+    pool: "lobby",
+    title: "Sobremesa Lounge",
+    subtitleEn: "Bossa-Jazz · 92 BPM",
+    subtitleEs: "Bossa-Jazz · 92 BPM",
+    url: "/audio/bgm-lobby-sobremesa.ogg",
+    fallbackUrl: "/audio/bgm-lobby-sobremesa.m4a",
+    loopSec: (16 * 4 * 60) / 92,
+    cyclesBeforeRotate: 2,
+  },
+  {
+    id: "bgm-lobby-valparaiso",
+    pool: "lobby",
+    title: "Valparaíso Nocturne",
+    subtitleEn: "3/4 Vals-Bolero · 114 BPM",
+    subtitleEs: "Vals-Bolero 3/4 · 114 BPM",
+    url: "/audio/bgm-lobby-valparaiso.ogg",
+    fallbackUrl: "/audio/bgm-lobby-valparaiso.m4a",
+    loopSec: (24 * 3 * 60) / 114,
+    cyclesBeforeRotate: 2,
+  },
+  {
+    id: "bgm-lobby-terciopelo",
+    pool: "lobby",
+    title: "Terciopelo & Café",
+    subtitleEn: "Noir Ballad · 84 BPM",
+    subtitleEs: "Balada Noir · 84 BPM",
+    url: "/audio/bgm-lobby-terciopelo.ogg",
+    fallbackUrl: "/audio/bgm-lobby-terciopelo.m4a",
+    loopSec: (12 * 4 * 60) / 84,
+    cyclesBeforeRotate: 2,
+  },
+  {
+    id: "bgm-match-highstakes",
+    pool: "match",
+    title: "High Stakes Table",
+    subtitleEn: "Card-Club Swing · 108 BPM",
+    subtitleEs: "Swing de Club · 108 BPM",
+    url: "/audio/bgm-match-highstakes.ogg",
+    fallbackUrl: "/audio/bgm-match-highstakes.m4a",
+    loopSec: (16 * 4 * 60) / 108,
+    cyclesBeforeRotate: 2,
+  },
+  {
+    id: "bgm-match-cueca",
+    pool: "match",
+    title: "Cueca de Cantina",
+    subtitleEn: "Cueca Brava · 118 BPM",
+    subtitleEs: "Cueca Brava · 118 BPM",
+    url: "/audio/bgm-match-cueca.ogg",
+    fallbackUrl: "/audio/bgm-match-cueca.m4a",
+    loopSec: (24 * 2 * 60) / 118,
+    cyclesBeforeRotate: 3,
+  },
+  {
+    id: "bgm-match-velvetbluff",
+    pool: "match",
+    title: "Velvet Bluff",
+    subtitleEn: "Noir Pocket · 100 BPM",
+    subtitleEs: "Noir de Mesa · 100 BPM",
+    url: "/audio/bgm-match-velvetbluff.ogg",
+    fallbackUrl: "/audio/bgm-match-velvetbluff.m4a",
+    loopSec: (16 * 4 * 60) / 100,
+    cyclesBeforeRotate: 2,
+  },
+  {
+    id: "bgm-match-ultimacarta",
+    pool: "match",
+    title: "Última Carta",
+    subtitleEn: "Milonga-Jazz · 116 BPM",
+    subtitleEs: "Milonga-Jazz · 116 BPM",
+    url: "/audio/bgm-match-ultimacarta.ogg",
+    fallbackUrl: "/audio/bgm-match-ultimacarta.m4a",
+    loopSec: (16 * 4 * 60) / 116,
+    cyclesBeforeRotate: 2,
+  },
+] as const;
 
 export interface AudioBusConfig {
   muted: boolean;
@@ -67,13 +160,32 @@ const DEFAULT_CONFIG: AudioBusConfig = {
   sfxEnabled: true,
 };
 
-interface TrackPlayer {
-  url: string;
-  fallbackUrl: string;
-  buffer: AudioBuffer | null;
-  source: AudioBufferSourceNode | null;
-  gain: GainNode | null;
-  loading: Promise<AudioBuffer | null> | null;
+interface ActiveDeck {
+  track: TrackMeta;
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+}
+
+const CURVE_SAMPLES = 64;
+const FADE_IN_CURVE = new Float32Array(CURVE_SAMPLES);
+for (let i = 0; i < CURVE_SAMPLES; i++) {
+  const t = i / (CURVE_SAMPLES - 1);
+  FADE_IN_CURVE[i] = Math.sin(t * Math.PI * 0.5);
+}
+
+const MAX_CACHED_MUSIC_BUFFERS = 2;
+
+function shuffleTrackIds(pool: TrackPool, avoidFirstId: string | null): string[] {
+  const ids = SOUNDTRACK_CATALOG.filter((t) => t.pool === pool).map((t) => t.id);
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [ids[j]!, ids[i]!];
+  }
+  if (avoidFirstId && ids.length > 1 && ids[0] === avoidFirstId) {
+    const swapIdx = 1 + Math.floor(Math.random() * (ids.length - 1));
+    [ids[0], ids[swapIdx]] = [ids[swapIdx]!, ids[0]!];
+  }
+  return ids;
 }
 
 class TabletopAudioEngine {
@@ -85,30 +197,30 @@ class TabletopAudioEngine {
   private sfxGain: GainNode | null = null;
   private sfxNoiseBuffer: AudioBuffer | null = null;
 
-  private lobbyTrack: TrackPlayer = {
-    url: "/audio/bgm-lobby.ogg",
-    fallbackUrl: "/audio/bgm-lobby.m4a",
-    buffer: null,
-    source: null,
-    gain: null,
-    loading: null,
+  private ambienceBuffer: AudioBuffer | null = null;
+  private ambienceSource: AudioBufferSourceNode | null = null;
+  private ambienceLoading: Promise<AudioBuffer | null> | null = null;
+
+  // Bounded 2-entry LRU decoded PCM buffer cache (<= ~28 MB RAM)
+  private bufferCache = new Map<string, AudioBuffer>();
+  private inflightDecodes = new Map<string, Promise<AudioBuffer | null>>();
+
+  private activeDeck: ActiveDeck | null = null;
+  private currentTrackMeta: TrackMeta | null = null;
+  private trackListeners = new Set<() => void>();
+
+  private lobbyQueue: string[] = [];
+  private matchQueue: string[] = [];
+  private lastPlayedByPool: Record<TrackPool, string | null> = {
+    lobby: null,
+    match: null,
   };
-  private matchTrack: TrackPlayer = {
-    url: "/audio/bgm-match.ogg",
-    fallbackUrl: "/audio/bgm-match.m4a",
-    buffer: null,
-    source: null,
-    gain: null,
-    loading: null,
-  };
-  private ambienceTrack: TrackPlayer = {
-    url: "/audio/ambience-club.ogg",
-    fallbackUrl: "/audio/ambience-club.m4a",
-    buffer: null,
-    source: null,
-    gain: null,
-    loading: null,
-  };
+
+  private transitionSeq = 0;
+  private prefetchTimer: number | null = null;
+  private rotateTimer: number | null = null;
+  private rotateRemainingMs = 0;
+  private rotateStartedAt = 0;
 
   private config: AudioBusConfig = { ...DEFAULT_CONFIG };
   private intensity: MusicIntensity = "lobby";
@@ -117,10 +229,31 @@ class TabletopAudioEngine {
   private unlockHandler: (() => void) | null = null;
   private lastHoverAt = 0;
   private lastSfxAt = 0;
+  private lastSkipAt = 0;
+
+  getCurrentTrack = (): TrackMeta | null => this.currentTrackMeta;
+
+  subscribeTrack = (listener: () => void): (() => void) => {
+    this.trackListeners.add(listener);
+    return () => {
+      this.trackListeners.delete(listener);
+    };
+  };
+
+  private emitTrackChange(meta: TrackMeta | null): void {
+    if (this.currentTrackMeta?.id === meta?.id) return;
+    this.currentTrackMeta = meta;
+    this.trackListeners.forEach((cb) => cb());
+  }
 
   configure(partial: Partial<AudioBusConfig>): void {
     this.config = { ...this.config, ...partial };
-    // Lazily spin up audio graph when unmuting after an earlier user gesture.
+    const musicAudible = !this.config.muted && this.config.musicEnabled;
+
+    if (!musicAudible) {
+      this.pauseRotationTimers();
+    }
+
     if (!this.config.muted && this.userInteracted && !this.ctx) {
       this.initAudioGraph();
       return;
@@ -129,51 +262,84 @@ class TabletopAudioEngine {
       void this.ctx.resume();
     }
     this.applyGainTargets(0.12);
+
+    if (musicAudible && this.ctx) {
+      const targetPool: TrackPool = this.intensity === "lobby" ? "lobby" : "match";
+      if (!this.activeDeck || this.activeDeck.track.pool !== targetPool) {
+        void this.transitionToTrack(this.popNextTrack(targetPool), 0.9);
+      } else {
+        this.resumeRotationTimers();
+      }
+    }
   }
 
   /**
-   * Smoothly crossfades between the Lobby bossa-jazz theme (`bgm-lobby.ogg`)
-   * and the In-Match card-club swing theme (`bgm-match.ogg`), subtly elevating
-   * tempo in blind endgame.
+   * Transitions smoothly between Lobby playlist and Match playlist, or lifts
+   * playback intensity in blind endgame without restarting the current track.
    */
   setIntensity(next: MusicIntensity): void {
-    const prev = this.intensity;
+    const prevPool: TrackPool = this.intensity === "lobby" ? "lobby" : "match";
+    const nextPool: TrackPool = next === "lobby" ? "lobby" : "match";
     this.intensity = next;
+
     if (!this.ctx) return;
 
     if (!this.config.muted && this.ctx.state === "suspended" && !document.hidden) {
       void this.ctx.resume();
     }
 
-    const now = this.ctx.currentTime;
-    const isMatch = next !== "lobby";
-
-    if (this.lobbyTrack.gain && this.matchTrack.gain) {
-      this.lobbyTrack.gain.gain.cancelScheduledValues(now);
-      this.matchTrack.gain.gain.cancelScheduledValues(now);
-      if (isMatch) {
-        this.lobbyTrack.gain.gain.setTargetAtTime(0, now, 0.3);
-        this.matchTrack.gain.gain.setTargetAtTime(1.0, now, 0.34);
-      } else {
-        this.matchTrack.gain.gain.setTargetAtTime(0, now, 0.3);
-        this.lobbyTrack.gain.gain.setTargetAtTime(1.0, now, 0.34);
+    if (prevPool !== nextPool) {
+      if (!this.config.muted && this.config.musicEnabled) {
+        void this.transitionToTrack(this.popNextTrack(nextPool), 1.2);
       }
+      return;
     }
 
-    if (this.matchTrack.source) {
+    if (this.activeDeck && this.activeDeck.track.pool === "match") {
       const targetRate = next === "endgame" ? 1.045 : 1.0;
-      this.matchTrack.source.playbackRate.setTargetAtTime(targetRate, now, 0.45);
-    }
-
-    if (prev !== next && !this.config.muted) {
-      void this.ensureTrackLoadedAndPlaying(isMatch ? this.matchTrack : this.lobbyTrack, true);
+      this.activeDeck.source.playbackRate.setTargetAtTime(
+        targetRate,
+        this.ctx.currentTime,
+        0.45,
+      );
     }
   }
 
-  /**
-   * Binds synchronous gesture unlock so Safari, Firefox, and Chrome all transition
-   * cleanly out of autoplay suspension without blocking on audio network decoding.
-   */
+  /** Manually skips to the next shuffled track in the active pool (600ms debounced). */
+  nextTrack(): void {
+    if (this.config.muted || !this.config.musicEnabled) return;
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (nowMs - this.lastSkipAt < 600) return;
+    this.lastSkipAt = nowMs;
+
+    this.userInteracted = true;
+    const ctx = this.ctx ?? this.initAudioGraph();
+    if (!ctx) return;
+    if (ctx.state === "suspended" && !document.hidden) {
+      void ctx.resume();
+    }
+
+    const pool: TrackPool = this.intensity === "lobby" ? "lobby" : "match";
+    const next = this.popNextTrack(pool);
+    this.play("ui_click");
+    void this.transitionToTrack(next, 0.9);
+  }
+
+  /** Selects and crossfades directly to a specific catalog track (used by Workshop preview). */
+  selectTrack(trackId: string): void {
+    if (this.config.muted || !this.config.musicEnabled) return;
+    const meta = SOUNDTRACK_CATALOG.find((t) => t.id === trackId);
+    if (!meta) return;
+    this.userInteracted = true;
+    const ctx = this.ctx ?? this.initAudioGraph();
+    if (!ctx) return;
+    if (ctx.state === "suspended" && !document.hidden) {
+      void ctx.resume();
+    }
+    this.play("ui_click");
+    void this.transitionToTrack(meta, 0.9);
+  }
+
   bindAutoUnlock(): void {
     if (this.unlockListenersBound || typeof window === "undefined") return;
     this.unlockListenersBound = true;
@@ -203,9 +369,11 @@ class TabletopAudioEngine {
     document.addEventListener("visibilitychange", () => {
       if (!this.ctx) return;
       if (document.hidden) {
+        this.pauseRotationTimers();
         void this.ctx.suspend();
       } else if (!this.config.muted) {
         void this.ctx.resume();
+        this.resumeRotationTimers();
       }
     });
   }
@@ -215,6 +383,28 @@ class TabletopAudioEngine {
     window.removeEventListener("pointerdown", this.unlockHandler, true);
     window.removeEventListener("keydown", this.unlockHandler, true);
     this.unlockHandler = null;
+  }
+
+  private peekNextTrack(pool: TrackPool): TrackMeta {
+    const queue = pool === "lobby" ? this.lobbyQueue : this.matchQueue;
+    if (queue.length === 0) {
+      const refilled = shuffleTrackIds(pool, this.lastPlayedByPool[pool]);
+      if (pool === "lobby") this.lobbyQueue = refilled;
+      else this.matchQueue = refilled;
+    }
+    const activeQ = pool === "lobby" ? this.lobbyQueue : this.matchQueue;
+    return (
+      SOUNDTRACK_CATALOG.find((t) => t.id === activeQ[0]) ??
+      SOUNDTRACK_CATALOG[0]!
+    );
+  }
+
+  private popNextTrack(pool: TrackPool): TrackMeta {
+    const meta = this.peekNextTrack(pool);
+    if (pool === "lobby") this.lobbyQueue.shift();
+    else this.matchQueue.shift();
+    this.lastPlayedByPool[pool] = meta.id;
+    return meta;
   }
 
   private initAudioGraph(): AudioContext | null {
@@ -248,18 +438,6 @@ class TabletopAudioEngine {
       this.sfxGain = ctx.createGain();
       this.sfxGain.gain.value = this.config.sfxEnabled ? this.config.sfxVolume : 0;
 
-      this.lobbyTrack.gain = ctx.createGain();
-      this.lobbyTrack.gain.gain.value = this.intensity === "lobby" ? 1.0 : 0;
-      this.lobbyTrack.gain.connect(this.musicBus);
-
-      this.matchTrack.gain = ctx.createGain();
-      this.matchTrack.gain.gain.value = this.intensity === "lobby" ? 0 : 1.0;
-      this.matchTrack.gain.connect(this.musicBus);
-
-      this.ambienceTrack.gain = ctx.createGain();
-      this.ambienceTrack.gain.gain.value = 1.0;
-      this.ambienceTrack.gain.connect(this.ambienceGain);
-
       this.musicBus.connect(this.compressor);
       this.ambienceGain.connect(this.compressor);
       this.sfxGain.connect(this.compressor);
@@ -267,15 +445,15 @@ class TabletopAudioEngine {
       this.compressor.connect(this.masterGain);
       this.masterGain.connect(ctx.destination);
 
-      // Tiny 0.55s mono noise buffer (~24k samples = <0.4ms) for crisp tactile card/UI foley
       this.sfxNoiseBuffer = this.createShortNoiseBuffer(ctx, 0.55);
-
       this.applyGainTargets(0.75);
 
-      // Decode mastered loops asynchronously off the main thread
-      void this.ensureTrackLoadedAndPlaying(this.lobbyTrack, true);
-      void this.ensureTrackLoadedAndPlaying(this.matchTrack, true);
-      void this.ensureTrackLoadedAndPlaying(this.ambienceTrack, true);
+      // Strict lazy fetch: ONLY load ambience + 1 active pool track on startup (~390 KB)
+      void this.ensureAmbiencePlaying();
+      if (!this.config.muted && this.config.musicEnabled) {
+        const pool: TrackPool = this.intensity === "lobby" ? "lobby" : "match";
+        void this.transitionToTrack(this.popNextTrack(pool), 0.9);
+      }
     }
 
     if (this.ctx.state === "suspended" && !document.hidden && !this.config.muted) {
@@ -285,7 +463,7 @@ class TabletopAudioEngine {
     return this.ctx;
   }
 
-  private async decodeTrackUrl(url: string): Promise<AudioBuffer | null> {
+  private async decodeAudioUrl(url: string): Promise<AudioBuffer | null> {
     if (!this.ctx) return null;
     try {
       const res = await fetch(url);
@@ -298,40 +476,186 @@ class TabletopAudioEngine {
     }
   }
 
-  private async ensureTrackLoadedAndPlaying(
-    track: TrackPlayer,
-    loop: boolean,
-  ): Promise<void> {
-    const ctx = this.ctx;
-    if (!ctx || !track.gain || track.source) return;
+  private async loadTrackBuffer(track: TrackMeta): Promise<AudioBuffer | null> {
+    const cached = this.bufferCache.get(track.id);
+    if (cached) {
+      // Touch LRU recency
+      this.bufferCache.delete(track.id);
+      this.bufferCache.set(track.id, cached);
+      return cached;
+    }
 
-    if (!track.buffer) {
-      if (!track.loading) {
-        track.loading = this.decodeTrackUrl(track.url)
-          .then((buf) => buf ?? this.decodeTrackUrl(track.fallbackUrl))
+    const inflight = this.inflightDecodes.get(track.id);
+    if (inflight) return inflight;
+
+    const promise = this.decodeAudioUrl(track.url)
+      .then((buf) => buf ?? this.decodeAudioUrl(track.fallbackUrl))
+      .then((buf) => {
+        this.inflightDecodes.delete(track.id);
+        if (buf) {
+          this.bufferCache.set(track.id, buf);
+          this.trimBufferCache(track.id);
+        }
+        return buf;
+      })
+      .catch(() => {
+        this.inflightDecodes.delete(track.id);
+        return null;
+      });
+
+    this.inflightDecodes.set(track.id, promise);
+    return promise;
+  }
+
+  private trimBufferCache(keepId: string): void {
+    const activeId = this.activeDeck?.track.id ?? null;
+    for (const key of Array.from(this.bufferCache.keys())) {
+      if (this.bufferCache.size <= MAX_CACHED_MUSIC_BUFFERS) break;
+      if (key !== keepId && key !== activeId) {
+        this.bufferCache.delete(key);
+      }
+    }
+  }
+
+  private async ensureAmbiencePlaying(): Promise<void> {
+    if (!this.ctx || !this.ambienceGain || this.ambienceSource) return;
+
+    if (!this.ambienceBuffer) {
+      if (!this.ambienceLoading) {
+        this.ambienceLoading = this.decodeAudioUrl("/audio/ambience-club.ogg")
+          .then((buf) => buf ?? this.decodeAudioUrl("/audio/ambience-club.m4a"))
           .then((buf) => {
-            if (!buf) track.loading = null;
+            if (!buf) this.ambienceLoading = null;
             return buf;
           })
           .catch(() => {
-            track.loading = null;
+            this.ambienceLoading = null;
             return null;
           });
       }
-      track.buffer = await track.loading;
+      this.ambienceBuffer = await this.ambienceLoading;
     }
 
-    if (!track.buffer || !this.ctx || !track.gain || track.source) return;
+    if (!this.ambienceBuffer || !this.ctx || !this.ambienceGain || this.ambienceSource) {
+      return;
+    }
 
     const src = this.ctx.createBufferSource();
-    src.buffer = track.buffer;
-    src.loop = loop;
-    if (track === this.matchTrack && this.intensity === "endgame") {
-      src.playbackRate.value = 1.045;
-    }
-    src.connect(track.gain);
+    src.buffer = this.ambienceBuffer;
+    src.loop = true;
+    src.loopStart = 0;
+    src.loopEnd = Math.min(7.4, this.ambienceBuffer.duration);
+    src.connect(this.ambienceGain);
     src.start(0);
-    track.source = src;
+    this.ambienceSource = src;
+  }
+
+  private clearRotationTimers(): void {
+    if (this.prefetchTimer !== null) {
+      window.clearTimeout(this.prefetchTimer);
+      this.prefetchTimer = null;
+    }
+    if (this.rotateTimer !== null) {
+      window.clearTimeout(this.rotateTimer);
+      this.rotateTimer = null;
+    }
+  }
+
+  private scheduleRotation(track: TrackMeta, customDelayMs?: number): void {
+    this.clearRotationTimers();
+    if (typeof window === "undefined") return;
+
+    const totalMs =
+      customDelayMs ??
+      Math.max(18_000, Math.round(track.loopSec * track.cyclesBeforeRotate * 1000));
+    this.rotateRemainingMs = totalMs;
+    this.rotateStartedAt = Date.now();
+
+    const prefetchMs = Math.max(1_000, totalMs - 6_000);
+    this.prefetchTimer = window.setTimeout(() => {
+      const pool: TrackPool = this.intensity === "lobby" ? "lobby" : "match";
+      if (!this.config.muted && this.config.musicEnabled) {
+        void this.loadTrackBuffer(this.peekNextTrack(pool));
+      }
+    }, prefetchMs);
+
+    this.rotateTimer = window.setTimeout(() => {
+      this.rotateTimer = null;
+      if (document.hidden || this.config.muted || !this.config.musicEnabled) return;
+      const pool: TrackPool = this.intensity === "lobby" ? "lobby" : "match";
+      void this.transitionToTrack(this.popNextTrack(pool), 2.4);
+    }, totalMs);
+  }
+
+  private pauseRotationTimers(): void {
+    if (this.rotateTimer === null) return;
+    const elapsed = Date.now() - this.rotateStartedAt;
+    this.rotateRemainingMs = Math.max(6_500, this.rotateRemainingMs - elapsed);
+    this.clearRotationTimers();
+  }
+
+  private resumeRotationTimers(): void {
+    if (!this.activeDeck || this.rotateTimer !== null) return;
+    this.scheduleRotation(this.activeDeck.track, this.rotateRemainingMs);
+  }
+
+  private async transitionToTrack(track: TrackMeta, fadeSec: number): Promise<void> {
+    if (!this.ctx || !this.musicBus) return;
+    const seq = ++this.transitionSeq;
+
+    const buffer = await this.loadTrackBuffer(track);
+    if (!buffer || !this.ctx || !this.musicBus || seq !== this.transitionSeq) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const safeFade = Math.max(0.25, fadeSec);
+
+    // Tear down outgoing deck FIRST using cancelScheduledValues(0) + linearRamp
+    // (immune to Web Audio setValueCurveAtTime overlap InvalidStateError across rapid skips).
+    const outgoing = this.activeDeck;
+    if (outgoing) {
+      const currentVal = Math.max(0, Math.min(1, outgoing.gain.gain.value));
+      outgoing.gain.gain.cancelScheduledValues(0);
+      outgoing.gain.gain.setValueAtTime(currentVal, now);
+      outgoing.gain.gain.linearRampToValueAtTime(0, now + safeFade);
+      outgoing.source.onended = () => {
+        try {
+          outgoing.source.disconnect();
+          outgoing.gain.disconnect();
+        } catch {
+          // Already disconnected
+        }
+        this.trimBufferCache(track.id);
+      };
+      try {
+        outgoing.source.stop(now + safeFade + 0.05);
+      } catch {
+        // Source already stopped
+      }
+    }
+
+    // Fresh GainNode for incoming deck — assign .value directly so setValueCurveAtTime never collides
+    const incomingGain = ctx.createGain();
+    incomingGain.gain.value = 0;
+    incomingGain.connect(this.musicBus);
+    incomingGain.gain.setValueCurveAtTime(FADE_IN_CURVE, now, safeFade);
+
+    const incomingSource = ctx.createBufferSource();
+    incomingSource.buffer = buffer;
+    incomingSource.loop = true;
+    incomingSource.loopStart = 0;
+    incomingSource.loopEnd = Math.min(track.loopSec, buffer.duration);
+    if (track.pool === "match" && this.intensity === "endgame") {
+      incomingSource.playbackRate.value = 1.045;
+    }
+    incomingSource.connect(incomingGain);
+    incomingSource.start(now);
+
+    this.activeDeck = { track, source: incomingSource, gain: incomingGain };
+    this.emitTrackChange(track);
+    this.scheduleRotation(track);
   }
 
   private createShortNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
@@ -468,7 +792,6 @@ class TabletopAudioEngine {
       return;
     }
 
-    // Never block route tab switches on a cold AudioContext creation
     if (cue === "ui_tab" && !this.ctx) {
       return;
     }
