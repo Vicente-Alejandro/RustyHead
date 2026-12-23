@@ -1,151 +1,206 @@
 "use client";
 
-import { Crown, Layers, ShieldCheck } from "lucide-react";
+import React from "react";
+import { Crown, EyeOff, Layers, ShieldCheck } from "lucide-react";
 import { PlayingCard } from "@/components/PlayingCard";
 import { DICTIONARIES, type Locale } from "@/lib/i18n";
 import { type CardBackId } from "@/lib/progression";
-import { BOT_ROSTER, type HouseRules, type PlayerView } from "@/types/game";
+import { BOT_ROSTER, type PlayerView } from "@/types/game";
 
 interface OpponentSeatProps {
   player: PlayerView;
   isActiveTurn: boolean;
   isVictimPulse: boolean;
-  rules: HouseRules;
   backId: CardBackId;
   locale: Locale;
 }
 
-export function OpponentSeat({
+/**
+ * Diegetic casino opponent seat resting directly on the wool baize:
+ * - Slim walnut-and-brass nameplate pill (no boxy dashboard wrapper)
+ * - Mini fanned card-back hand stack scaling with opponent hand size
+ * - Unobstructed 3-slot reserve rack directly on the felt with explicit Blind count
+ */
+export const OpponentSeat = React.memo(function OpponentSeat({
   player,
   isActiveTurn,
   isVictimPulse,
-  rules,
   backId,
   locale,
 }: OpponentSeatProps) {
   const dict = DICTIONARIES[locale];
   const botMeta = BOT_ROSTER.find((b) => b.profile === player.bot_profile);
   const escaped = player.finish_rank !== null;
+  const isBlindPhase = player.active_zone === "face_down";
+  const isFaceUpPhase = player.active_zone === "face_up";
 
-  const zoneLabel =
-    player.active_zone === "hand"
-      ? dict.table.zoneHand
-      : player.active_zone === "face_up"
-        ? dict.table.zoneFaceUp
-        : player.active_zone === "face_down"
-          ? dict.table.zoneFaceDown
-          : dict.table.zoneEscaped;
+  const statusText = escaped
+    ? `#${player.finish_rank} ${dict.table.zoneEscaped}`
+    : isActiveTurn
+      ? isBlindPhase
+        ? `${dict.table.zoneFaceDown} · ${dict.table.botThinking}`
+        : dict.table.botThinking
+      : isBlindPhase
+        ? `${dict.table.zoneFaceDown} (${player.face_down_count})`
+        : isFaceUpPhase
+          ? `${dict.table.zoneFaceUp} (${player.face_up.length})`
+          : dict.table.zoneHand;
+
+  const visibleHandFanCount = Math.min(player.hand_count, 4);
 
   return (
     <div
-      className={`relative flex shrink-0 flex-col gap-2 rounded-xl border px-2.5 py-2 transition-colors ${
-        isVictimPulse
-          ? "border-[#dc4a24] bg-[#2e140e]/95 shadow-lg"
-          : isActiveTurn
-            ? "border-[#d4a857] bg-[#221911]/95 shadow-[0_10px_24px_-12px_rgba(212,168,87,0.45)]"
-            : escaped
-              ? "border-[#2f6f4e]/50 bg-[#12221a]/85"
-              : "border-[rgba(212,168,87,0.2)] bg-[#17120d]/90"
+      className={`relative flex shrink-0 flex-col items-center gap-2 transition-transform duration-200 ${
+        isVictimPulse ? "-translate-y-1.5 scale-[1.03]" : ""
       }`}
     >
-      {/* Top identity row */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      {/* Slim walnut-brass nameplate pill */}
+      <div
+        className={`flex w-full max-w-[228px] items-center justify-between gap-1 rounded-full border px-2 py-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.52)] backdrop-blur-xs transition-colors ${
+          isVictimPulse
+            ? "border-[#dc4a24] bg-[#31130c]/95"
+            : isActiveTurn
+              ? "border-[#e2bd72] bg-[#241a11]/95 ring-1 ring-[#e2bd72]/40"
+              : escaped
+                ? "border-[#4ade80]/45 bg-[#102418]/90"
+                : isBlindPhase
+                  ? "border-[#d4a857]/60 bg-[#1e150e]/95"
+                  : "border-[rgba(212,168,87,0.28)] bg-[#140e0a]/88"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
           <div
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold ${
+            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold ${
               isActiveTurn
-                ? "border-[#d4a857] bg-[#a94712] text-[#fffbf4]"
+                ? "border-[#e2bd72] bg-[#a94712] text-[#fffbf4]"
                 : escaped
-                  ? "border-[#4ade80]/50 bg-[#143322] text-[#86efac]"
-                  : "border-[#d4a857]/35 bg-[#261c14] text-[#d4a857]"
+                  ? "border-[#4ade80]/55 bg-[#143322] text-[#86efac]"
+                  : "border-[#d4a857]/40 bg-[#261c14] text-[#e2bd72]"
             }`}
           >
             {escaped ? (
-              <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+              <Crown className="h-3 w-3" aria-hidden="true" />
             ) : (
               <span>{botMeta?.monogram ?? "AI"}</span>
             )}
           </div>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-semibold text-[#f4efe4]">
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-[11px] font-semibold text-[#f4efe4]">
               {player.name}
             </p>
-            <p className="truncate text-[10px] text-[#cbbda3]">
-              {escaped
-                ? `#${player.finish_rank} ${dict.table.zoneEscaped}`
-                : isActiveTurn
-                  ? dict.table.botThinking
-                  : locale === "es"
-                    ? (botMeta?.titleEs ?? zoneLabel)
-                    : (botMeta?.titleEn ?? zoneLabel)}
+            <p
+              className={`truncate text-[10px] font-medium ${
+                isBlindPhase
+                  ? "text-[#e2bd72]"
+                  : isActiveTurn
+                    ? "text-[#f6f0e2]"
+                    : "text-[#cbbda3]"
+              }`}
+            >
+              {statusText}
             </p>
           </div>
         </div>
 
-        {/* Compact hand count badge */}
-        <div
-          className="flex shrink-0 items-center gap-1 rounded-md border border-[rgba(212,168,87,0.22)] bg-[#120e0b] px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[#f4efe4]"
-          title={`${player.hand_count} ${dict.table.zoneHand}`}
-        >
+        {/* Explicit Hand + Blind counts so endgame blind cards are always crystal clear */}
+        <div className="flex shrink-0 items-center gap-1 pr-0.5">
           {escaped ? (
-            <ShieldCheck className="h-3.5 w-3.5 text-[#86efac]" aria-hidden="true" />
+            <span className="flex items-center rounded-full border border-[#4ade80]/35 bg-[#143322] p-1 text-[#86efac]">
+              <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+            </span>
           ) : (
             <>
-              <Layers className="h-3 w-3 text-[#d4a857]" aria-hidden="true" />
-              <span>{player.hand_count}</span>
+              <span
+                className={`flex items-center gap-0.5 rounded-full border px-1 py-0.5 font-mono-tabular text-[10px] font-semibold ${
+                  player.active_zone === "hand"
+                    ? "border-[rgba(212,168,87,0.34)] bg-[#120d09] text-[#f4efe4]"
+                    : "border-[rgba(212,168,87,0.12)] bg-[#120d09]/65 text-[#9e8e74]"
+                }`}
+                title={`${player.hand_count} ${dict.table.zoneHand}`}
+              >
+                <Layers className="h-2.5 w-2.5 text-[#d4a857]" aria-hidden="true" />
+                <span>{player.hand_count}</span>
+              </span>
+
+              <span
+                className={`flex items-center gap-0.5 rounded-full border px-1 py-0.5 font-mono-tabular text-[10px] font-semibold ${
+                  isBlindPhase
+                    ? "border-[#e2bd72] bg-[#362413] text-[#fff8e7]"
+                    : "border-[rgba(212,168,87,0.22)] bg-[#120d09] text-[#cbbda3]"
+                }`}
+                title={`${player.face_down_count} ${dict.table.zoneFaceDown}`}
+                aria-label={`${player.face_down_count} ${dict.table.zoneFaceDown}`}
+              >
+                <EyeOff
+                  className={`h-2.5 w-2.5 ${isBlindPhase ? "text-[#e2bd72]" : "text-[#a9987d]"}`}
+                  aria-hidden="true"
+                />
+                <span>{player.face_down_count}</span>
+              </span>
             </>
           )}
         </div>
       </div>
 
-      {/* Compact 3-slot reserve display (mini face-up cards + brass blind-status pips) */}
-      <div className="flex items-center justify-center gap-1.5">
-        {[0, 1, 2].map((slotIdx) => {
-          const hasDown = player.face_down_slots[slotIdx];
-          const upCard = player.face_up[slotIdx];
-          return (
-            <div key={slotIdx} className="flex flex-col items-center gap-1">
-              <div className="relative h-[60px] w-[44px]">
+      {/* Cards resting directly on the wool baize: reserve 3-rack + fanned mini hand */}
+      <div className="flex items-end justify-center gap-1.5 pt-1">
+        {/* 3-slot reserve rack directly on the felt */}
+        <div className="flex items-center justify-center gap-1.5">
+          {[0, 1, 2].map((slotIdx) => {
+            const hasDown = player.face_down_slots[slotIdx];
+            const upCard = player.face_up[slotIdx];
+            const blindActiveGlow = isBlindPhase && hasDown && !upCard;
+            return (
+              <div key={slotIdx} className="relative h-[64px] w-[46px]">
                 {hasDown ? (
                   <PlayingCard
                     faceDown
                     backId={backId}
                     size="xs"
                     locale={locale}
-                    className="absolute bottom-0 left-0"
+                    className={`absolute bottom-0 left-0 ${
+                      blindActiveGlow ? "ring-1 ring-[#e2bd72]" : ""
+                    }`}
                   />
                 ) : (
-                  <div className="h-[58px] w-[42px] rounded-md border border-dashed border-[#d4a857]/15 bg-black/15" />
+                  <div className="absolute bottom-0 left-0 h-[60px] w-[43px] rounded-[5px] border border-dashed border-[#e2bd72]/18 bg-black/15" />
                 )}
+
                 {upCard ? (
-                  <div className="absolute -top-0.5 left-0.5">
-                    <PlayingCard
-                      card={upCard}
-                      rules={rules}
-                      size="xs"
-                      locale={locale}
-                    />
+                  <div className="absolute -top-2 left-1 z-10">
+                    <PlayingCard card={upCard} size="xs" locale={locale} />
                   </div>
                 ) : null}
               </div>
-              <span
-                aria-label={
-                  hasDown
-                    ? locale === "es"
-                      ? "Carta oculta presente"
-                      : "Blind card remaining"
-                    : locale === "es"
-                      ? "Espacio oculto vacío"
-                      : "Blind slot empty"
-                }
-                className={`h-1.5 w-4 rounded-full ${
-                  hasDown ? "bg-[#d4a857]/80" : "bg-[#d4a857]/15"
-                }`}
-              />
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
+
+        {/* Mini fanned card-back hand silhouette (visible whenever bot holds hand cards) */}
+        {!escaped && visibleHandFanCount > 0 ? (
+          <div
+            aria-hidden="true"
+            className="relative mb-0.5 flex h-[40px] items-end -space-x-4 pl-0.5"
+          >
+            {Array.from({ length: visibleHandFanCount }).map((_, idx) => {
+              const mid = (visibleHandFanCount - 1) / 2;
+              const deg = (idx - mid) * 7;
+              const drop = Math.abs(idx - mid) * 1.6;
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    transform: `translateY(${drop}px) rotate(${deg}deg)`,
+                    zIndex: idx + 1,
+                  }}
+                >
+                  <PlayingCard faceDown backId={backId} size="xxs" locale={locale} />
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
     </div>
   );
-}
+});
