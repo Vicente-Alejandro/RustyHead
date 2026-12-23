@@ -80,36 +80,36 @@ export interface Dictionary {
   };
   lobby: {
     title: string;
-    subtitle: string;
-    quickPlay: string;
-    customTable: string;
+    tagline: string;
     players: string;
+    decks: string;
+    deckAuto: string;
+    deckOne: string;
+    deckTwo: string;
+    deckSixNoJokersNote: string;
+    deckSixOneDeckNote: string;
     preset: string;
     presets: {
       chilean_classic: { label: string; blurb: string };
       international_palace: { label: string; blurb: string };
       chaos_sobremesa: { label: string; blurb: string };
     };
+    tableOptions: string;
     houseRules: string;
     dealMatch: string;
     seedLabel: string;
     randomSeed: string;
     botSpeed: string;
     speeds: { relaxed: string; crisp: string; turbo: string };
-    deckInfoOne: string;
-    deckInfoTwo: string;
   };
   table: {
     swapHeadline: string;
     swapHint: string;
     lockSetup: string;
-    skipSwap: string;
     yourTurn: string;
     botThinking: string;
     playSelected: (count: number) => string;
-    selectLegalHint: string;
     pickUpPile: (count: number) => string;
-    mustPickUpHint: string;
     blindZoneHint: string;
     escapedBannerTitle: (rank: number) => string;
     escapedBannerSub: string;
@@ -127,18 +127,14 @@ export interface Dictionary {
     zoneFaceDown: string;
     zoneEscaped: string;
     you: string;
-    newMatch: string;
     backToLobby: string;
     rematch: string;
     soundOn: string;
     soundOff: string;
-    rustEngineTag: string;
     directionCw: string;
     directionCcw: string;
   };
   results: {
-    crownedLoser: string;
-    escapedVictory: string;
     firstPlaceTitle: string;
     survivedTitle: (rank: number, total: number) => string;
     carecacaTitle: string;
@@ -163,95 +159,89 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       play: "Table",
       stats: "Career",
       customize: "Workshop",
-      rules: "Field Guide",
+      rules: "Rules",
     },
     lobby: {
       title: "RustyHead",
-      subtitle:
-        "Chilean Carecaca & Shithead powered by a deterministic Rust WebAssembly engine. Clear your hand, survive your face-up reserve, flip three blind cards, and never be the last one holding.",
-      quickPlay: "Deal Quick 3-Player Table",
-      customTable: "Configure Table",
-      players: "Seated Players",
-      preset: "Ruleset Preset",
+      tagline:
+        "Clear your hand, survive your face-up reserve, flip three blind cards, and never be the last one holding.",
+      players: "Seats",
+      decks: "Decks",
+      deckAuto: "Auto",
+      deckOne: "1 Deck",
+      deckTwo: "2 Decks",
+      deckSixNoJokersNote: "6P without Jokers requires 2 decks.",
+      deckSixOneDeckNote: "6P with 1 deck deals all 54 cards (0 draw pile).",
+      preset: "Ruleset",
       presets: {
         chilean_classic: {
-          label: "Chilean Carecaca",
-          blurb: "2 Reset, 7 ≤7 Trap, 8 Skip, 10 Burn, J Reverse, Joker Nuclear Dump.",
+          label: "Classic Carecaca",
+          blurb: "2 Reset · 7 ≤7 · 8 Skip · 10 Burn · J Reverse · Joker Dump",
         },
         international_palace: {
           label: "International Palace",
-          blurb: "2 Reset, 3 Glass (transparent), 7 ≤7 Trap, 10 Burn, 4-of-a-kind Burn.",
+          blurb: "2 Reset · 3 Glass · 7 ≤7 · 10 Burn · 4-of-a-Kind Burn",
         },
         chaos_sobremesa: {
           label: "Chaos Sobremesa",
-          blurb: "Every special card active at once, including Glass 3 and Jokers.",
+          blurb: "Every special card active, including Glass 3 and Jokers",
         },
       },
-      houseRules: "Fine-tune House Rules",
-      dealMatch: "Deal Cards",
+      tableOptions: "Table Options",
+      houseRules: "House Rules",
+      dealMatch: "Deal Table",
       seedLabel: "Match Seed",
       randomSeed: "New Seed",
       botSpeed: "Bot Tempo",
       speeds: { relaxed: "Relaxed", crisp: "Crisp", turbo: "Turbo" },
-      deckInfoOne: "1 deck (52–54 cards)",
-      deckInfoTwo: "2 decks auto-scaled (104–108 cards for 5–6 seats)",
     },
     table: {
       swapHeadline: "Pre-Match Swap",
-      swapHint:
-        "Click a hand card and a face-up card to swap them. Stack 10s, 2s, Jokers, and Aces on your face-up row.",
-      lockSetup: "Lock Reserve & Deal Turn 1",
-      skipSwap: "Keep & Start",
+      swapHint: "Swap hand cards with your face-up reserve before Turn 1.",
+      lockSetup: "Lock & Deal",
       yourTurn: "Your Turn",
       botThinking: "Playing...",
-      playSelected: (n) => (n > 1 ? `Slam ${n} Cards` : "Play Card"),
-      selectLegalHint: "Select 1 or more matching legal cards",
-      pickUpPile: (n) => `Take Pile (${n})`,
-      mustPickUpHint: "No legal plays — pick up the pile",
-      blindZoneHint: "Blind phase: flip one of your face-down cards",
+      playSelected: (n) => (n > 1 ? `Slam ${n}` : "Play"),
+      pickUpPile: (n) => `Take (${n})`,
+      blindZoneHint: "Flip a blind card",
       escapedBannerTitle: (rank) =>
-        rank === 1 ? "1st Place — You Escaped the Table!" : `Finished #${rank} — You're Safe!`,
-      escapedBannerSub: "The remaining bots are still fighting to avoid becoming the RustyHead.",
-      instantFinish: "Instant Finish (Simulate Bots)",
-      watch4x: "Watch 4× Speed",
+        rank === 1 ? "1st Place — Clean Escape!" : `Finished #${rank} — You're Safe!`,
+      escapedBannerSub: "The remaining players are still battling to avoid last place.",
+      instantFinish: "Instant Finish",
+      watch4x: "Watch 4×",
       drawDeck: "Deck",
       discardPile: "Pile",
       burnedVoid: "Burned",
-      constraintAny: "Play any card",
-      constraintAtLeast: (rank) => `Play ${RANK_DISPLAY[rank]} or higher`,
-      constraintAtMostSeven: "7 TRAP: Play 7 or lower",
-      fourKindThreat: (count, rank) =>
-        `${count}/4 ${RANK_DISPLAY[rank]}s stacked — ${4 - count} more BURNS!`,
+      constraintAny: "Any",
+      constraintAtLeast: (rank) => `≥ ${RANK_DISPLAY[rank]}`,
+      constraintAtMostSeven: "≤ 7",
+      fourKindThreat: (count, rank) => `${count}/4 ${RANK_DISPLAY[rank]}s`,
       zoneHand: "Hand",
       zoneFaceUp: "Face-Up",
       zoneFaceDown: "Blind",
       zoneEscaped: "Safe",
       you: "You",
-      newMatch: "New Table",
       backToLobby: "Lobby",
       rematch: "Play Again",
       soundOn: "Sound On",
       soundOff: "Muted",
-      rustEngineTag: "Rust WASM",
       directionCw: "Clockwise",
       directionCcw: "Counter-CW",
     },
     results: {
-      crownedLoser: "Crowned RustyHead",
-      escapedVictory: "Clean Escape",
       firstPlaceTitle: "Table Champion",
       survivedTitle: (rank, total) => `Escaped #${rank} of ${total}`,
       carecacaTitle: "You Are the RustyHead",
       xpEarned: "XP Earned",
       chipsEarned: "Brass Chips",
       levelLabel: (lvl, title) => `Lv. ${lvl} · ${title}`,
-      standings: "Final Table Standings",
+      standings: "Final Standings",
       loserTag: "RUSTYHEAD",
       winnerTag: "1ST",
-      burnsStat: "Piles Burned",
-      combosStat: "Multi-Combos",
+      burnsStat: "Burns",
+      combosStat: "Combos",
       blindStat: "Blind Flips",
-      turnsStat: "Total Turns",
+      turnsStat: "Turns",
       achievementsUnlocked: "Badges Unlocked",
       contractsCompleted: "Contracts Cleared",
     },
@@ -265,78 +255,72 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     },
     lobby: {
       title: "RustyHead",
-      subtitle:
-        "Carecaca chileno impulsado por un motor determinista en Rust WebAssembly. Vacía tu mano, sobrevive tus cartas boca arriba, voltea las 3 a ciegas y evita quedar al final.",
-      quickPlay: "Partida Rápida (3 Jugadores)",
-      customTable: "Configurar Mesa",
-      players: "Jugadores en Mesa",
-      preset: "Modo de Reglas",
+      tagline:
+        "Vacía tu mano, defiende tus cartas boca arriba, voltea las 3 a ciegas y evita quedar al final.",
+      players: "Mesa",
+      decks: "Mazos",
+      deckAuto: "Auto",
+      deckOne: "1 Mazo",
+      deckTwo: "2 Mazos",
+      deckSixNoJokersNote: "6 jugadores sin Jokers requieren 2 mazos.",
+      deckSixOneDeckNote: "6 jugadores con 1 mazo reparten las 54 cartas (sin mazo de robo).",
+      preset: "Modo",
       presets: {
         chilean_classic: {
-          label: "Carecaca Chileno",
-          blurb: "2 Resetea, 7 ≤7, 8 Salta, 10 Quema, J Cambia Sentido, Joker Pasa el Pozo.",
+          label: "Carecaca Clásico",
+          blurb: "2 Reset · 7 ≤7 · 8 Salta · 10 Quema · J Giro · Joker Pasa",
         },
         international_palace: {
           label: "Palace Internacional",
-          blurb: "2 Resetea, 3 Vidrio (transparente), 7 ≤7, 10 Quema, 4 iguales queman.",
+          blurb: "2 Reset · 3 Vidrio · 7 ≤7 · 10 Quema · 4 iguales queman",
         },
         chaos_sobremesa: {
           label: "Sobremesa Caótica",
-          blurb: "Todas las cartas especiales activas a la vez, incluyendo 3 Vidrio y Jokers.",
+          blurb: "Todas las cartas especiales activas, incluyendo 3 Vidrio y Jokers",
         },
       },
-      houseRules: "Ajustar Reglas de Casa",
-      dealMatch: "Repartir Cartas",
+      tableOptions: "Opciones de Mesa",
+      houseRules: "Reglas de Casa",
+      dealMatch: "Repartir Mesa",
       seedLabel: "Semilla",
       randomSeed: "Nueva Semilla",
       botSpeed: "Ritmo de Bots",
       speeds: { relaxed: "Relajado", crisp: "Ágil", turbo: "Turbo" },
-      deckInfoOne: "1 mazo (52–54 cartas)",
-      deckInfoTwo: "2 mazos automáticos (104–108 cartas para 5–6 jugadores)",
     },
     table: {
       swapHeadline: "Cambio Inicial",
-      swapHint:
-        "Toca una carta de tu mano y una boca arriba para intercambiarlas. Deja 10, 2, Jokers y Ases boca arriba.",
-      lockSetup: "Confirmar Mesa y Empezar",
-      skipSwap: "Dejar Así y Jugar",
+      swapHint: "Intercambia cartas entre tu mano y tu fila boca arriba.",
+      lockSetup: "Listo, Empezar",
       yourTurn: "Tu Turno",
       botThinking: "Jugando...",
-      playSelected: (n) => (n > 1 ? `Lanzar ${n} Cartas` : "Jugar Carta"),
-      selectLegalHint: "Selecciona 1 o más cartas legales del mismo valor",
-      pickUpPile: (n) => `Comer Pozo (${n})`,
-      mustPickUpHint: "Sin jugadas legales — debes comer el pozo",
-      blindZoneHint: "Fase a ciegas: voltea una de tus cartas boca abajo",
+      playSelected: (n) => (n > 1 ? `Lanzar ${n}` : "Jugar"),
+      pickUpPile: (n) => `Comer (${n})`,
+      blindZoneHint: "Voltea una boca abajo",
       escapedBannerTitle: (rank) =>
         rank === 1 ? "¡1° Lugar — Saliste Invicto!" : `Saliste #${rank} — ¡Te Salvaste!`,
-      escapedBannerSub: "Los bots siguen peleando para no quedar como el Carecaca.",
-      instantFinish: "Terminar al Instante (Simular Bots)",
-      watch4x: "Ver a 4×",
+      escapedBannerSub: "Los demás jugadores siguen peleando para no quedar Carecaca.",
+      instantFinish: "Terminar Ya",
+      watch4x: "Ver 4×",
       drawDeck: "Mazo",
       discardPile: "Pozo",
       burnedVoid: "Quemadas",
-      constraintAny: "Juega cualquier carta",
-      constraintAtLeast: (rank) => `Juega ${RANK_DISPLAY[rank]} o mayor`,
-      constraintAtMostSeven: "TRAMPA 7: Juega 7 o menor",
-      fourKindThreat: (count, rank) =>
-        `${count}/4 cartas de ${RANK_DISPLAY[rank]} — ¡${4 - count} más QUEMAN!`,
+      constraintAny: "Libre",
+      constraintAtLeast: (rank) => `≥ ${RANK_DISPLAY[rank]}`,
+      constraintAtMostSeven: "≤ 7",
+      fourKindThreat: (count, rank) => `${count}/4 de ${RANK_DISPLAY[rank]}`,
       zoneHand: "Mano",
       zoneFaceUp: "Boca Arriba",
       zoneFaceDown: "A Ciegas",
       zoneEscaped: "A Salvo",
       you: "Tú",
-      newMatch: "Nueva Mesa",
       backToLobby: "Lobby",
       rematch: "Revancha",
       soundOn: "Sonido",
       soundOff: "Silencio",
-      rustEngineTag: "Rust WASM",
       directionCw: "Horario",
       directionCcw: "Antihorario",
     },
     results: {
-      crownedLoser: "Coronado Carecaca",
-      escapedVictory: "Escape Limpio",
       firstPlaceTitle: "Rey de la Mesa",
       survivedTitle: (rank, total) => `Salvado #${rank} de ${total}`,
       carecacaTitle: "Quedaste como Carecaca",
@@ -346,7 +330,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       standings: "Posiciones Finales",
       loserTag: "CARECACA",
       winnerTag: "1°",
-      burnsStat: "Pozos Quemados",
+      burnsStat: "Quemas",
       combosStat: "Combos",
       blindStat: "A Ciegas",
       turnsStat: "Turnos",

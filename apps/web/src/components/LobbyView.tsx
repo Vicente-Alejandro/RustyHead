@@ -4,13 +4,14 @@ import { useEffect, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
-  Cpu,
   Dices,
+  Layers,
   Play,
   SlidersHorizontal,
   Users,
 } from "lucide-react";
 import { PlayingCard } from "@/components/PlayingCard";
+import { audioEngine } from "@/lib/audio";
 import { DICTIONARIES } from "@/lib/i18n";
 import { FELT_CATALOG } from "@/lib/progression";
 import { type BotTempo, useProfileStore } from "@/store/useProfileStore";
@@ -25,15 +26,16 @@ import {
 } from "@/types/game";
 
 interface LobbyViewProps {
-  engineVersion: string | null;
   onStartMatch: (config: MatchConfig) => void;
 }
 
-const SHOWCASE_CARDS: Card[] = [
-  { id: 1, rank: "two", suit: "spades", deck_index: 0 },
-  { id: 2, rank: "seven", suit: "hearts", deck_index: 0 },
-  { id: 3, rank: "ten", suit: "diamonds", deck_index: 0 },
-  { id: 4, rank: "joker", suit: null, deck_index: 0 },
+/** 5-card iconic classic fan showcasing press-finished CC0 Ace of Spades, Courts, Multi-Pip 7, and Joker. */
+const CENTERPIECE_FAN: Array<{ card: Card; rotate: number; lift: number }> = [
+  { card: { id: 901, rank: "seven", suit: "clubs", deck_index: 0 }, rotate: -14, lift: 14 },
+  { card: { id: 902, rank: "queen", suit: "diamonds", deck_index: 0 }, rotate: -7, lift: 4 },
+  { card: { id: 903, rank: "ace", suit: "spades", deck_index: 0 }, rotate: 0, lift: 0 },
+  { card: { id: 904, rank: "king", suit: "hearts", deck_index: 0 }, rotate: 7, lift: 4 },
+  { card: { id: 905, rank: "joker", suit: null, deck_index: 0 }, rotate: 14, lift: 14 },
 ];
 
 const MAX_SEED = 99_999_999;
@@ -42,13 +44,13 @@ function randomMatchSeed(): number {
   return Math.floor(100_000 + Math.random() * 899_999);
 }
 
-function clampSeed(raw: string, fallback: number): number {
+function resolveSeedInput(raw: string): number {
   const parsed = Number.parseInt(raw.trim(), 10);
-  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  if (!Number.isFinite(parsed) || parsed < 1) return randomMatchSeed();
   return Math.min(MAX_SEED, parsed);
 }
 
-export function LobbyView({ engineVersion, onStartMatch }: LobbyViewProps) {
+export function LobbyView({ onStartMatch }: LobbyViewProps) {
   const locale = useProfileStore((s) => s.locale);
   const profile = useProfileStore((s) => s.profile);
   const botTempo = useProfileStore((s) => s.botTempo);
@@ -63,24 +65,43 @@ export function LobbyView({ engineVersion, onStartMatch }: LobbyViewProps) {
   const [rules, setRules] = useState<HouseRules>(() =>
     buildPresetRules("chilean_classic"),
   );
-  const [showAdvanced, setShowAdvanced] = useState(false);
-
-  // Deterministic SSR initial seed to guarantee zero hydration mismatch, then randomized on client mount.
-  const [seed, setSeed] = useState<number>(424242);
-  const [seedDraft, setSeedDraft] = useState<string>("424242");
+  const [deckChoice, setDeckChoice] = useState<0 | 1 | 2>(0);
+  const [showOptions, setShowOptions] = useState(false);
+  // Empty by default -> generates a fresh random seed on deal without causing a double render on mount.
+  const [seedDraft, setSeedDraft] = useState<string>("");
 
   useEffect(() => {
-    const fresh = randomMatchSeed();
-    setSeed(fresh);
-    setSeedDraft(String(fresh));
+    audioEngine.setIntensity("lobby");
   }, []);
 
+  // 6 players without Jokers (52 cards) requires 2 decks (54 needed to deal 9 each).
+  const oneDeckDisabled = playerCount === 6 && !rules.joker_enabled;
+  const effectiveDeckChoice: 0 | 1 | 2 =
+    oneDeckDisabled && deckChoice === 1 ? 2 : deckChoice;
+  const resolvedDecks =
+    effectiveDeckChoice === 0
+      ? playerCount >= 5
+        ? 2
+        : 1
+      : effectiveDeckChoice;
+
   const handlePresetSelect = (nextPreset: RulePreset) => {
+    audioEngine.play("ui_click");
     setPreset(nextPreset);
     setRules(buildPresetRules(nextPreset));
   };
 
-  const launchMatch = (count: number, matchRules: HouseRules, matchSeed: number) => {
+  const toggleRule = (key: keyof HouseRules) => {
+    audioEngine.play("ui_toggle");
+    setRules((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
+  const launchMatch = () => {
+    audioEngine.setIntensity("normal");
+    audioEngine.play("deal_riffle");
     const seats: SeatConfig[] = [
       {
         name: profile.playerName || dict.table.you,
@@ -88,7 +109,7 @@ export function LobbyView({ engineVersion, onStartMatch }: LobbyViewProps) {
         bot_profile: null,
       },
     ];
-    for (let i = 0; i < count - 1; i++) {
+    for (let i = 0; i < playerCount - 1; i++) {
       const bot = BOT_ROSTER[i % BOT_ROSTER.length]!;
       seats.push({
         name: bot.name,
@@ -97,17 +118,13 @@ export function LobbyView({ engineVersion, onStartMatch }: LobbyViewProps) {
       });
     }
     onStartMatch({
-      seed: matchSeed,
-      rules: matchRules,
+      seed: resolveSeedInput(seedDraft),
+      rules: {
+        ...rules,
+        deck_count: effectiveDeckChoice,
+      },
       seats,
     });
-  };
-
-  const toggleRule = (key: keyof HouseRules) => {
-    setRules((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
   };
 
   const presetBaseline = buildPresetRules(preset);
@@ -124,309 +141,358 @@ export function LobbyView({ engineVersion, onStartMatch }: LobbyViewProps) {
   ).some((k) => rules[k] !== presetBaseline[k]);
 
   const activeBots = BOT_ROSTER.slice(0, playerCount - 1);
+  const presetLabel = dict.lobby.presets[preset].label;
+  const deckBadgeText =
+    resolvedDecks === 1
+      ? locale === "es"
+        ? "1 Mazo"
+        : "1 Deck"
+      : locale === "es"
+        ? "2 Mazos"
+        : "2 Decks";
 
   return (
-    <div
-      className="table-felt-surface flex-1 px-4 py-8 sm:px-6 lg:py-12"
-      style={
-        {
-          "--felt-center": equippedFelt.centerColor,
-          "--felt-edge": equippedFelt.edgeColor,
-        } as React.CSSProperties
-      }
-    >
-      <div className="relative z-10 mx-auto grid max-w-6xl gap-8 lg:grid-cols-12 lg:items-start">
-        {/* Left editorial hero & direct quick-deal */}
-        <section className="flex flex-col justify-between lg:col-span-5">
-          <div>
-            <h1 className="font-display text-4xl font-extrabold tracking-tight text-[#f4efe4] sm:text-5xl">
-              {dict.lobby.title}
-            </h1>
-            <p className="mt-3 max-w-prose text-base leading-relaxed text-[#dfd3bc]">
-              {dict.lobby.subtitle}
-            </p>
-
-            {/* Primary 1-click entry */}
-            <div className="mt-6 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  launchMatch(3, buildPresetRules("chilean_classic"), randomMatchSeed())
-                }
-                className="flex min-h-[48px] items-center gap-2.5 rounded-xl bg-[#a94712] px-6 py-3 text-base font-semibold text-[#fffbf4] shadow-lg transition-colors hover:bg-[#bd5217]"
-              >
-                <Play className="h-5 w-5 fill-current" aria-hidden="true" />
-                {dict.lobby.quickPlay}
-              </button>
-            </div>
-          </div>
-
-          {/* Physical card showcase resting directly on the baize felt */}
-          <div className="mt-10 flex flex-col items-center">
-            <div className="flex items-center justify-center gap-2 sm:gap-3">
-              {SHOWCASE_CARDS.map((card, i) => (
-                <div
-                  key={card.id}
-                  style={{
-                    transform: `rotate(${(i - 1.5) * 3.5}deg) translateY(${Math.abs(i - 1.5) * 4}px)`,
-                  }}
-                >
-                  <PlayingCard
-                    card={card}
-                    rules={rules}
-                    locale={locale}
-                    size="sm"
-                  />
-                </div>
-              ))}
-            </div>
-            <p className="mt-5 max-w-sm text-center text-xs leading-relaxed text-[#dfd3bc]">
-              {locale === "es"
-                ? "Cada carta especial muestra su poder directo en la mesa: juega desde el turno 1 sin memorizar manuales."
-                : "Every power card stamps its effect directly on the table — play Turn 1 without memorizing a manual."}
-            </p>
-            {engineVersion ? (
-              <p className="mt-3 inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[#cbbda3]">
-                <Cpu className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
-                <span>
-                  {dict.table.rustEngineTag} v{engineVersion}
-                </span>
-              </p>
-            ) : null}
-          </div>
-        </section>
-
-        {/* Right custom table configurator */}
-        <section className="rounded-2xl border border-[rgba(212,168,87,0.28)] bg-[#16110d]/95 p-5 shadow-2xl sm:p-6 lg:col-span-7">
-          <div className="flex items-center justify-between border-b border-[rgba(212,168,87,0.18)] pb-3.5">
-            <h2 className="font-display text-xl font-bold text-[#f4efe4]">
-              {dict.lobby.customTable}
-            </h2>
-            <span className="font-mono-tabular text-xs text-[#cbbda3]">
-              {playerCount >= 5 ? dict.lobby.deckInfoTwo : dict.lobby.deckInfoOne}
-            </span>
-          </div>
-
-          {/* Seated player count (2–6) */}
-          <fieldset className="mt-5 border-0 p-0">
-            <div className="flex items-center justify-between">
-              <legend className="flex items-center gap-1.5 text-sm font-semibold text-[#f4efe4]">
-                <Users className="h-4 w-4 text-[#d4a857]" aria-hidden="true" />
-                {dict.lobby.players}
-              </legend>
-              <span className="font-mono-tabular text-xs text-[#d4a857]">
-                1 {dict.table.you} + {playerCount - 1}{" "}
-                {playerCount - 1 === 1 ? "Bot" : "Bots"}
-              </span>
-            </div>
-            <div className="mt-2 grid grid-cols-5 gap-2">
-              {[2, 3, 4, 5, 6].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setPlayerCount(n)}
-                  aria-pressed={playerCount === n}
-                  className={`min-h-[44px] rounded-lg border font-mono-tabular text-sm font-bold transition-colors ${
-                    playerCount === n
-                      ? "border-[#d4a857] bg-[#2c2015] text-[#f4efe4]"
-                      : "border-[rgba(212,168,87,0.2)] bg-[#1d1611] text-[#cbbda3] hover:border-[#d4a857]/45"
-                  }`}
-                >
-                  {n}P
-                </button>
-              ))}
-            </div>
-
-            {/* Seated bot roster preview */}
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {activeBots.map((bot) => (
-                <span
-                  key={bot.profile}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[rgba(212,168,87,0.18)] bg-[#1d1611] px-2.5 py-1 text-xs text-[#dfd3bc]"
-                  title={locale === "es" ? bot.styleEs : bot.styleEn}
-                >
-                  <span className="font-mono-tabular text-[10px] font-bold text-[#d4a857]">
-                    {bot.monogram}
-                  </span>
-                  <span>{bot.name}</span>
-                </span>
-              ))}
-            </div>
-          </fieldset>
-
-          {/* Ruleset Presets */}
-          <fieldset className="mt-5 border-0 p-0">
-            <div className="flex items-center justify-between">
-              <legend className="text-sm font-semibold text-[#f4efe4]">
-                {dict.lobby.preset}
-              </legend>
-              {isCustomRules ? (
-                <span className="rounded bg-[#2c2015] px-2 py-0.5 text-[11px] font-semibold text-[#d4a857]">
-                  {locale === "es" ? "Personalizado" : "Custom Rules"}
-                </span>
-              ) : null}
-            </div>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              {(
-                [
-                  "chilean_classic",
-                  "international_palace",
-                  "chaos_sobremesa",
-                ] as RulePreset[]
-              ).map((p) => {
-                const meta = dict.lobby.presets[p];
-                const active = preset === p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => handlePresetSelect(p)}
-                    aria-pressed={active}
-                    className={`flex flex-col rounded-xl border p-3 text-left transition-colors ${
-                      active
-                        ? "border-[#d4a857] bg-[#2a1f15]"
-                        : "border-[rgba(212,168,87,0.18)] bg-[#1c1510] hover:border-[#d4a857]/45"
-                    }`}
-                  >
-                    <span className="text-sm font-bold text-[#f4efe4]">
-                      {meta.label}
-                    </span>
-                    <span className="mt-1 text-xs leading-snug text-[#cbbda3]">
-                      {meta.blurb}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
-
-          {/* Bot Tempo + Seed */}
-          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <fieldset className="border-0 p-0">
-              <legend className="text-sm font-semibold text-[#f4efe4]">
-                {dict.lobby.botSpeed}
-              </legend>
-              <div className="mt-2 grid grid-cols-3 gap-1.5">
-                {(["relaxed", "crisp", "turbo"] as BotTempo[]).map((tempo) => (
-                  <button
-                    key={tempo}
-                    type="button"
-                    onClick={() => setBotTempo(tempo)}
-                    aria-pressed={botTempo === tempo}
-                    className={`min-h-[42px] rounded-lg border text-xs font-semibold transition-colors ${
-                      botTempo === tempo
-                        ? "border-[#d4a857] bg-[#2c2015] text-[#f4efe4]"
-                        : "border-[rgba(212,168,87,0.18)] bg-[#1d1611] text-[#cbbda3] hover:text-[#f4efe4]"
-                    }`}
-                  >
-                    {dict.lobby.speeds[tempo]}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <div>
-              <label
-                htmlFor="match-seed-input"
-                className="block text-sm font-semibold text-[#f4efe4]"
-              >
-                {dict.lobby.seedLabel}
-              </label>
-              <div className="mt-2 flex items-center gap-1.5">
-                <input
-                  id="match-seed-input"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={8}
-                  value={seedDraft}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, "").slice(0, 8);
-                    setSeedDraft(digits);
-                    if (digits.length > 0) {
-                      setSeed(clampSeed(digits, seed));
-                    }
-                  }}
-                  onBlur={() => {
-                    const resolved = clampSeed(seedDraft, seed);
-                    setSeed(resolved);
-                    setSeedDraft(String(resolved));
-                  }}
-                  className="font-mono-tabular min-h-[42px] w-full rounded-lg border border-[rgba(212,168,87,0.22)] bg-[#120e0b] px-3 text-sm text-[#f4efe4]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = randomMatchSeed();
-                    setSeed(next);
-                    setSeedDraft(String(next));
-                  }}
-                  className="flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center rounded-lg border border-[rgba(212,168,87,0.24)] bg-[#1d1611] text-[#d4a857] hover:border-[#d4a857]/60"
-                  aria-label={dict.lobby.randomSeed}
-                  title={dict.lobby.randomSeed}
-                >
-                  <Dices className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Collapsible House Rule Toggles */}
-          <div className="mt-4">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-[#d4a857] hover:underline"
-              aria-expanded={showAdvanced}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              {dict.lobby.houseRules}
-              {showAdvanced ? (
-                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </button>
-
-            {showAdvanced ? (
-              <div className="mt-3 grid gap-2 rounded-xl border border-[rgba(212,168,87,0.16)] bg-[#120e0b] p-3 sm:grid-cols-2">
-                {(
-                  [
-                    ["three_is_glass", "3 = Glass (Transparent)", "3 = Vidrio (Transparente)"],
-                    ["seven_forces_lower", "7 = Lower-or-Equal Trap", "7 = Trampa ≤ 7"],
-                    ["eight_skips", "8 = Skip Next Player", "8 = Salta Siguiente"],
-                    ["jack_reverses", "J = Reverse Direction", "J = Cambia Sentido"],
-                    ["joker_enabled", "Jokers = Nuclear Dump", "Jokers = Pasa el Pozo"],
-                    ["four_of_a_kind_burns", "4-of-a-Kind Burns Pile", "4 Iguales Queman Pozo"],
-                    ["allow_pregame_swap", "Pre-Match Face-Up Swap", "Cambio Inicial Boca Arriba"],
-                  ] as const
-                ).map(([key, labelEn, labelEs]) => (
-                  <label
-                    key={key}
-                    className="flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-xs text-[#dfd3bc] hover:bg-[#1d1611]"
-                  >
-                    <span>{locale === "es" ? labelEs : labelEn}</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(rules[key])}
-                      onChange={() => toggleRule(key)}
-                      className="h-4 w-4 accent-[#a94712]"
-                    />
-                  </label>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => launchMatch(playerCount, rules, clampSeed(seedDraft, seed))}
-            className="mt-6 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-[#d4a857] bg-[#2a1f15] px-5 py-3 text-sm font-bold text-[#f4efe4] shadow-md transition-colors hover:bg-[#3a2a1c]"
+    <div className="poker-room-floor flex flex-1 flex-col items-center justify-center px-3 py-5 sm:px-6 lg:py-8">
+      <div className="poker-table-rail mx-auto w-full max-w-[1160px]">
+        <div className="poker-table-bezel">
+          <div
+            className="poker-table-felt flex flex-col items-center justify-center px-4 py-7 sm:px-10 sm:py-10 lg:px-14 lg:py-12"
+            style={
+              {
+                "--felt-center": equippedFelt.centerColor,
+                "--felt-edge": equippedFelt.edgeColor,
+              } as React.CSSProperties
+            }
           >
-            <Play className="h-4 w-4 fill-current text-[#d4a857]" aria-hidden="true" />
-            {dict.lobby.dealMatch} ({playerCount}P)
-          </button>
-        </section>
+            <div className="relative z-10 flex w-full max-w-4xl flex-col items-center">
+              {/* Seated rival arc resting directly on the upper baize */}
+              <div
+                aria-label="Seated opponents"
+                className="flex flex-wrap items-center justify-center gap-2"
+              >
+                {activeBots.map((bot) => (
+                  <div
+                    key={bot.profile}
+                    title={locale === "es" ? bot.styleEs : bot.styleEn}
+                    className="inline-flex items-center gap-2 rounded-full border border-[rgba(212,168,87,0.32)] bg-[#140e0a]/85 px-3 py-1 text-xs text-[#ece3d2] shadow-md backdrop-blur-xs"
+                  >
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#2a1d14] font-mono-tabular text-[10px] font-bold text-[#e2bd72]">
+                      {bot.monogram}
+                    </span>
+                    <span className="font-medium">{bot.name}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Focal Centerpiece: Wordmark + 1-line flavor */}
+              <div className="mt-5 text-center">
+                <h1 className="font-display text-5xl font-extrabold tracking-tight text-[#f6f0e2] drop-shadow-[0_4px_14px_rgba(0,0,0,0.65)] sm:text-6xl">
+                  {dict.lobby.title}
+                </h1>
+                <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-[#e6dbc5] sm:text-base">
+                  {dict.lobby.tagline}
+                </p>
+              </div>
+
+              {/* Authentic 5-Card Classic Fan resting directly on the wool baize */}
+              <div
+                aria-hidden="true"
+                className="mt-7 mb-9 flex items-end justify-center -space-x-6 sm:-space-x-4"
+              >
+                {CENTERPIECE_FAN.map(({ card, rotate, lift }, idx) => (
+                  <div
+                    key={card.id}
+                    style={{
+                      transform: `translateY(${lift}px) rotate(${rotate}deg)`,
+                      zIndex: idx === 2 ? 20 : 10 + Math.min(idx, 4 - idx),
+                    }}
+                  >
+                    <PlayingCard card={card} size="md" locale={locale} />
+                  </div>
+                ))}
+              </div>
+
+              {/* Walnut Dealer's Rail: unified single-surface table setup + ONE primary Deal CTA */}
+              <section
+                aria-label="Table setup rail"
+                className="w-full rounded-2xl border border-[#d4a857]/38 bg-[#150f0b]/94 p-4 shadow-[0_20px_44px_-12px_rgba(0,0,0,0.8)] backdrop-blur-xs sm:p-5"
+              >
+                <div className="grid gap-4 lg:grid-cols-12 lg:items-end">
+                  {/* Players (2P–6P) */}
+                  <fieldset className="border-0 p-0 lg:col-span-3">
+                    <legend className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#cbbda3] uppercase">
+                      <Users className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                      {dict.lobby.players}
+                    </legend>
+                    <div className="mt-2 grid grid-cols-5 gap-1">
+                      {[2, 3, 4, 5, 6].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => {
+                            audioEngine.play("ui_click");
+                            setPlayerCount(n);
+                          }}
+                          aria-pressed={playerCount === n}
+                          className={`min-h-[42px] rounded-lg border font-mono-tabular text-xs font-bold transition-colors ${
+                            playerCount === n
+                              ? "border-[#e2bd72] bg-[#2e2115] text-[#f6f0e2]"
+                              : "border-[rgba(212,168,87,0.18)] bg-[#1d1611] text-[#cbbda3] hover:border-[#d4a857]/45 hover:text-[#f6f0e2]"
+                          }`}
+                        >
+                          {n}P
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  {/* Ruleset Preset */}
+                  <fieldset className="border-0 p-0 lg:col-span-4">
+                    <div className="flex items-center justify-between">
+                      <legend className="text-xs font-semibold tracking-wide text-[#cbbda3] uppercase">
+                        {dict.lobby.preset}
+                      </legend>
+                      {isCustomRules ? (
+                        <span className="rounded bg-[#2e2115] px-1.5 py-0.5 text-[10px] font-semibold text-[#e2bd72]">
+                          {locale === "es" ? "Personalizado" : "Custom"}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-2 grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          "chilean_classic",
+                          "international_palace",
+                          "chaos_sobremesa",
+                        ] as RulePreset[]
+                      ).map((p) => {
+                        const active = preset === p;
+                        const shortLabel =
+                          p === "chilean_classic"
+                            ? locale === "es"
+                              ? "Clásico"
+                              : "Classic"
+                            : p === "international_palace"
+                              ? "Palace"
+                              : locale === "es"
+                                ? "Caos"
+                                : "Chaos";
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => handlePresetSelect(p)}
+                            aria-pressed={active}
+                            title={dict.lobby.presets[p].blurb}
+                            className={`min-h-[42px] rounded-lg border px-2 text-xs font-bold transition-colors ${
+                              active
+                                ? "border-[#e2bd72] bg-[#2e2115] text-[#f6f0e2]"
+                                : "border-[rgba(212,168,87,0.18)] bg-[#1d1611] text-[#cbbda3] hover:border-[#d4a857]/45 hover:text-[#f6f0e2]"
+                            }`}
+                          >
+                            {shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+
+                  {/* Deck Count Selector (Auto / 1 / 2) */}
+                  <fieldset className="border-0 p-0 lg:col-span-2">
+                    <legend className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#cbbda3] uppercase">
+                      <Layers className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                      {dict.lobby.decks}
+                    </legend>
+                    <div className="mt-2 grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          [0, dict.lobby.deckAuto],
+                          [1, "1"],
+                          [2, "2"],
+                        ] as const
+                      ).map(([val, label]) => {
+                        const isDisabled = val === 1 && oneDeckDisabled;
+                        const active = effectiveDeckChoice === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            disabled={isDisabled}
+                            onClick={() => {
+                              audioEngine.play("ui_click");
+                              setDeckChoice(val);
+                            }}
+                            aria-pressed={active}
+                            className={`min-h-[42px] rounded-lg border text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                              active
+                                ? "border-[#e2bd72] bg-[#2e2115] text-[#f6f0e2]"
+                                : "border-[rgba(212,168,87,0.18)] bg-[#1d1611] text-[#cbbda3] hover:border-[#d4a857]/45 hover:text-[#f6f0e2]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+
+                  {/* Single unmistakable primary Deal CTA */}
+                  <div className="lg:col-span-3">
+                    <button
+                      type="button"
+                      onClick={launchMatch}
+                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#a94712] px-5 py-2.5 text-sm font-bold text-[#fffbf4] shadow-lg transition-colors hover:bg-[#bd5217]"
+                    >
+                      <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                      <span>
+                        {dict.lobby.dealMatch} · {playerCount}P
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Active preset summary line + Table Options drawer toggle */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(212,168,87,0.15)] pt-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[#cbbda3]">
+                    <span className="font-semibold text-[#f6f0e2]">{presetLabel}</span>
+                    <span className="text-[#d4a857]/50">·</span>
+                    <span>{dict.lobby.presets[preset].blurb}</span>
+                    <span className="text-[#d4a857]/50">·</span>
+                    <span className="font-mono-tabular text-[#e2bd72]">
+                      {deckBadgeText}
+                    </span>
+                    {oneDeckDisabled ? (
+                      <span className="text-[#fbbf24]">
+                        ({dict.lobby.deckSixNoJokersNote})
+                      </span>
+                    ) : playerCount === 6 && effectiveDeckChoice === 1 ? (
+                      <span className="text-[#fbbf24]">
+                        ({dict.lobby.deckSixOneDeckNote})
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioEngine.play("ui_click");
+                      setShowOptions((v) => !v);
+                    }}
+                    aria-expanded={showOptions}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[rgba(212,168,87,0.24)] bg-[#1d1510] px-3 text-xs font-semibold text-[#e2bd72] transition-colors hover:border-[#d4a857]/60"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                    {dict.lobby.tableOptions}
+                    {showOptions ? (
+                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Progressive Disclosure Drawer: Bot Tempo, House Rules, Match Seed */}
+                {showOptions ? (
+                  <div className="mt-4 grid gap-4 border-t border-[rgba(212,168,87,0.15)] pt-4 md:grid-cols-12">
+                    <div className="md:col-span-7">
+                      <p className="text-xs font-semibold tracking-wide text-[#cbbda3] uppercase">
+                        {dict.lobby.houseRules}
+                      </p>
+                      <div className="mt-2 grid gap-1.5 rounded-xl border border-[rgba(212,168,87,0.16)] bg-[#120d0a] p-3 sm:grid-cols-2">
+                        {(
+                          [
+                            ["three_is_glass", "3 = Glass (Transparent)", "3 = Vidrio (Transparente)"],
+                            ["seven_forces_lower", "7 = Lower-or-Equal Trap", "7 = Trampa ≤ 7"],
+                            ["eight_skips", "8 = Skip Next Player", "8 = Salta Siguiente"],
+                            ["jack_reverses", "J = Reverse Direction", "J = Cambia Sentido"],
+                            ["joker_enabled", "Jokers = Nuclear Dump", "Jokers = Pasa el Pozo"],
+                            ["four_of_a_kind_burns", "4-of-a-Kind Burns Pile", "4 Iguales Queman Pozo"],
+                            ["allow_pregame_swap", "Pre-Match Swap Phase", "Cambio Inicial Boca Arriba"],
+                          ] as const
+                        ).map(([key, labelEn, labelEs]) => (
+                          <label
+                            key={key}
+                            className="flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-xs text-[#dfd3bc] hover:bg-[#1d1611]"
+                          >
+                            <span>{locale === "es" ? labelEs : labelEn}</span>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(rules[key])}
+                              onChange={() => toggleRule(key)}
+                              className="h-4 w-4 accent-[#a94712]"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col justify-between gap-4 md:col-span-5">
+                      <fieldset className="border-0 p-0">
+                        <legend className="text-xs font-semibold tracking-wide text-[#cbbda3] uppercase">
+                          {dict.lobby.botSpeed}
+                        </legend>
+                        <div className="mt-2 grid grid-cols-3 gap-1.5">
+                          {(["relaxed", "crisp", "turbo"] as BotTempo[]).map((tempo) => (
+                            <button
+                              key={tempo}
+                              type="button"
+                              onClick={() => setBotTempo(tempo)}
+                              aria-pressed={botTempo === tempo}
+                              className={`min-h-[40px] rounded-lg border text-xs font-semibold transition-colors ${
+                                botTempo === tempo
+                                  ? "border-[#e2bd72] bg-[#2e2115] text-[#f6f0e2]"
+                                  : "border-[rgba(212,168,87,0.18)] bg-[#1d1611] text-[#cbbda3] hover:text-[#f6f0e2]"
+                              }`}
+                            >
+                              {dict.lobby.speeds[tempo]}
+                            </button>
+                          ))}
+                        </div>
+                      </fieldset>
+
+                      <div>
+                        <label
+                          htmlFor="match-seed-input"
+                          className="block text-xs font-semibold tracking-wide text-[#cbbda3] uppercase"
+                        >
+                          {dict.lobby.seedLabel}
+                        </label>
+                        <div className="mt-2 flex items-center gap-1.5">
+                          <input
+                            id="match-seed-input"
+                            type="text"
+                            inputMode="numeric"
+                            pattern="[0-9]*"
+                            maxLength={8}
+                            value={seedDraft}
+                            placeholder={locale === "es" ? "Aleatoria" : "Random"}
+                            onChange={(e) => {
+                              const digits = e.target.value.replace(/\D/g, "").slice(0, 8);
+                              setSeedDraft(digits);
+                            }}
+                            className="font-mono-tabular min-h-[40px] w-full rounded-lg border border-[rgba(212,168,87,0.22)] bg-[#120d0a] px-3 text-sm text-[#f6f0e2] placeholder:text-[#7c6e59]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              audioEngine.play("ui_click");
+                              setSeedDraft(String(randomMatchSeed()));
+                            }}
+                            className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-[rgba(212,168,87,0.24)] bg-[#1d1611] text-[#e2bd72] hover:border-[#d4a857]/60"
+                            aria-label={dict.lobby.randomSeed}
+                            title={dict.lobby.randomSeed}
+                          >
+                            <Dices className="h-4 w-4" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

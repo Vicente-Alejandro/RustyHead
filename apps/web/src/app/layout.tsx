@@ -25,9 +25,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "RustyHead — Chilean Carecaca & Shithead Card Table",
+  title: "RustyHead — Classic Carecaca & Shithead Card Club",
   description:
-    "Playable Chilean Carecaca (Shithead / Palace) card game powered by a deterministic Rust WebAssembly engine and built with Next.js, React 19, and TypeScript.",
+    "Classic Carecaca (Shithead / Palace) card table for 2 to 6 players with handcrafted playing cards, procedural soundscape, and career progression.",
 };
 
 export const viewport: Viewport = {
