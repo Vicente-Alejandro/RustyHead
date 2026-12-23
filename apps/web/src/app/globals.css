@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+
+  --surface-rail: #120e0b;
+  --surface-panel: #1b1511;
+  --surface-elevated: #251d17;
+  --border-brass: rgba(212, 168, 87, 0.24);
+  --border-brass-strong: rgba(212, 168, 87, 0.52);
+
+  --ink-primary: #f4efe4;
+  --ink-secondary: #cbbda3;
+  --ink-muted: #a9987d;
+
+  /* WCAG 2.2 AA verified against #fffbf4 (>= 5.6:1 rest, >= 4.65:1 hover) */
+  --accent-rust: #a94712;
+  --accent-rust-hover: #bd5217;
+  --accent-brass: #d4a857;
+  --accent-ember: #dc4a24;
+
+  --card-stock: #f7f2e7;
+  --card-stock-locked: #d1c7b4;
+  --card-edge: #d8ccb4;
+  --suit-red: #b91c1c;
+  --suit-black: #18181b;
+
+  --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--surface-rail);
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    min-height: 100dvh;
+    background-color: var(--surface-rail);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background-color: rgba(169, 71, 18, 0.5);
+    color: #fffbf4;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-brass);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile felt baize surface with subtle woven linen micro-grain */
+.table-felt-surface {
+  position: relative;
+  background-image: radial-gradient(
+    ellipse 78% 68% at 50% 48%,
+    var(--felt-center, #173c2e) 0%,
+    var(--felt-edge, #0a1b14) 100%
+  );
+}
+
+.table-felt-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.08;
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      rgba(255, 248, 232, 0.22) 0px,
+      rgba(255, 248, 232, 0.22) 1px,
+      transparent 1px,
+      transparent 4px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(0, 0, 0, 0.35) 0px,
+      rgba(0, 0, 0, 0.35) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+}
+
+/* Tactile card hover lift gated strictly for fine pointer devices */
+.playing-card-interactive {
+  transition:
+    transform 160ms var(--ease-out-expo),
+    box-shadow 160ms var(--ease-out-expo),
+    border-color 160ms var(--ease-out-expo),
+    background-color 160ms var(--ease-out-expo);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .playing-card-interactive[data-playable="true"]:hover {
+    transform: translateY(-10px);
+    box-shadow: 0 14px 24px -8px rgba(0, 0, 0, 0.58);
+  }
+}
+
+.playing-card-interactive[data-selected="true"] {
+  transform: translateY(-18px);
+  box-shadow:
+    0 18px 28px -8px rgba(0, 0, 0, 0.65),
+    0 0 0 2px #d4a857;
+}
+
+/* Custom walnut & brass range slider */
+input[type="range"].brass-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 999px;
+  background: #2b2017;
+  border: 1px solid rgba(212, 168, 87, 0.28);
+  cursor: pointer;
+}
+
+input[type="range"].brass-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #d4a857;
+  border: 2px solid #18120e;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+input[type="range"].brass-slider::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #2b2017;
+  border: 1px solid rgba(212, 168, 87, 0.28);
+}
+
+input[type="range"].brass-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #d4a857;
+  border: 2px solid #18120e;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+/* Custom dark walnut scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #120e0b;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3b2d21;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #5c4532;
+}
+
+@keyframes burn-recoil {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(-4px, 2px, 0);
+  }
+  50% {
+    transform: translate3d(4px, -2px, 0);
+  }
+  75% {
+    transform: translate3d(-2px, 1px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-burn-recoil {
+  animation: burn-recoil 220ms var(--ease-out-expo);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playing-card-interactive,
+  .animate-burn-recoil {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
