@@ -1,0 +1,13 @@
+[package]
+name = "rustyhead-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Deterministic Chilean Carecaca (Shithead/Palace) card game engine and bot AI"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
