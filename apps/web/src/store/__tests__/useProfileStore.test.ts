@@ -10,7 +10,12 @@ describe("useProfileStore", () => {
       profile: createDefaultProfile(),
       locale: "en",
       muted: false,
-      volume: 0.65,
+      volume: 0.72,
+      musicVolume: 0.34,
+      ambienceVolume: 0.24,
+      musicEnabled: true,
+      ambienceEnabled: true,
+      sfxEnabled: true,
       botTempo: "crisp",
     });
   });
@@ -25,13 +30,13 @@ describe("useProfileStore", () => {
 
     expect(state.profile.playerName).toBe("Alejandro");
     expect(state.profile.chips).toBe(500);
-    expect(state.volume).toBe(0.65);
+    expect(state.volume).toBe(0.72);
   });
 
   it("ignores NaN and out-of-range volume mutations", () => {
     useProfileStore.getState().hydrate();
     useProfileStore.getState().setVolume(Number.NaN);
-    expect(useProfileStore.getState().volume).toBe(0.65);
+    expect(useProfileStore.getState().volume).toBe(0.72);
 
     useProfileStore.getState().setVolume(1.8);
     expect(useProfileStore.getState().volume).toBe(1);
