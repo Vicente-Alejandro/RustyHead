@@ -1,34 +1,30 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { GameTable } from "@/components/GameTable";
+import { useState } from "react";
+import dynamic from "next/dynamic";
 import { LobbyView } from "@/components/LobbyView";
-import { loadRustyHeadWasm } from "@/lib/wasm-engine";
 import { type MatchConfig } from "@/types/game";
+
+const GameTable = dynamic(
+  () => import("@/components/GameTable").then((m) => m.GameTable),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="poker-room-floor flex flex-1 items-center justify-center p-12 text-sm text-[#cbbda3]">
+        Dealing table...
+      </div>
+    ),
+  },
+);
 
 export default function HomePage() {
   const [activeMatch, setActiveMatch] = useState<MatchConfig | null>(null);
-  const [engineVersion, setEngineVersion] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    loadRustyHeadWasm()
-      .then((mod) => {
-        if (active) setEngineVersion(mod.engine_version());
-      })
-      .catch(() => {
-        // Error surfaces cleanly if a match is launched.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const handleRematch = () => {
     if (!activeMatch) return;
     setActiveMatch({
       ...activeMatch,
-      seed: Math.floor(100000 + Math.random() * 899999),
+      seed: Math.floor(100_000 + Math.random() * 899_999),
     });
   };
 
@@ -42,10 +38,5 @@ export default function HomePage() {
     );
   }
 
-  return (
-    <LobbyView
-      engineVersion={engineVersion}
-      onStartMatch={(cfg) => setActiveMatch(cfg)}
-    />
-  );
+  return <LobbyView onStartMatch={(cfg) => setActiveMatch(cfg)} />;
 }

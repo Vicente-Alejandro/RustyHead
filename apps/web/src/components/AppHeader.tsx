@@ -1,37 +1,177 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Award,
   BookOpen,
+  CloudRain,
   Coins,
   Globe,
+  Music,
   Palette,
+  Sliders,
   Spade,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { DICTIONARIES } from "@/lib/i18n";
+import { audioEngine } from "@/lib/audio";
+import { DICTIONARIES, type Locale } from "@/lib/i18n";
 import { computeLevelInfo } from "@/lib/progression";
 import { useProfileStore } from "@/store/useProfileStore";
+
+/** Isolated mixer popover so AppHeader stays at minimal store subscriptions when closed. */
+function AudioMixerPopover({ locale }: { locale: Locale }) {
+  const volume = useProfileStore((s) => s.volume);
+  const musicVolume = useProfileStore((s) => s.musicVolume);
+  const ambienceVolume = useProfileStore((s) => s.ambienceVolume);
+  const musicEnabled = useProfileStore((s) => s.musicEnabled);
+  const ambienceEnabled = useProfileStore((s) => s.ambienceEnabled);
+  const sfxEnabled = useProfileStore((s) => s.sfxEnabled);
+  const setVolume = useProfileStore((s) => s.setVolume);
+  const setMusicVolume = useProfileStore((s) => s.setMusicVolume);
+  const setAmbienceVolume = useProfileStore((s) => s.setAmbienceVolume);
+  const toggleMusic = useProfileStore((s) => s.toggleMusic);
+  const toggleAmbience = useProfileStore((s) => s.toggleAmbience);
+  const toggleSfx = useProfileStore((s) => s.toggleSfx);
+
+  return (
+    <div
+      role="dialog"
+      aria-label={locale === "es" ? "Mezclador de audio" : "Audio Mixer"}
+      className="absolute top-12 right-0 z-50 w-64 rounded-xl border border-[#d4a857]/40 bg-[#18120e] p-4 shadow-2xl"
+    >
+      <p className="font-display text-sm font-bold text-[#f4efe4]">
+        {locale === "es" ? "Ambiente y Sonido" : "Sound & Atmosphere"}
+      </p>
+
+      <div className="mt-3 space-y-3">
+        <div>
+          <div className="flex items-center justify-between text-xs">
+            <button
+              type="button"
+              onClick={toggleMusic}
+              className={`flex items-center gap-1.5 font-semibold ${
+                musicEnabled ? "text-[#f4efe4]" : "text-[#9e8e74] line-through"
+              }`}
+            >
+              <Music className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+              {locale === "es" ? "Música" : "Music"}
+            </button>
+            <span className="font-mono-tabular text-[#cbbda3]">
+              {musicEnabled ? `${Math.round(musicVolume * 100)}%` : "OFF"}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={musicEnabled ? musicVolume : 0}
+            onChange={(e) => setMusicVolume(Number.parseFloat(e.target.value))}
+            aria-label={locale === "es" ? "Volumen de música" : "Music volume"}
+            className="brass-slider mt-1.5 w-full"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between text-xs">
+            <button
+              type="button"
+              onClick={toggleAmbience}
+              className={`flex items-center gap-1.5 font-semibold ${
+                ambienceEnabled ? "text-[#f4efe4]" : "text-[#9e8e74] line-through"
+              }`}
+            >
+              <CloudRain className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+              {locale === "es" ? "Ambiente" : "Ambience"}
+            </button>
+            <span className="font-mono-tabular text-[#cbbda3]">
+              {ambienceEnabled ? `${Math.round(ambienceVolume * 100)}%` : "OFF"}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={ambienceEnabled ? ambienceVolume : 0}
+            onChange={(e) => setAmbienceVolume(Number.parseFloat(e.target.value))}
+            aria-label={locale === "es" ? "Volumen ambiental" : "Ambience volume"}
+            className="brass-slider mt-1.5 w-full"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between text-xs">
+            <button
+              type="button"
+              onClick={toggleSfx}
+              className={`flex items-center gap-1.5 font-semibold ${
+                sfxEnabled ? "text-[#f4efe4]" : "text-[#9e8e74] line-through"
+              }`}
+            >
+              <Volume2 className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+              {locale === "es" ? "Efectos" : "SFX"}
+            </button>
+            <span className="font-mono-tabular text-[#cbbda3]">
+              {sfxEnabled ? `${Math.round(volume * 100)}%` : "OFF"}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={sfxEnabled ? volume : 0}
+            onChange={(e) => setVolume(Number.parseFloat(e.target.value))}
+            aria-label={locale === "es" ? "Volumen de efectos" : "SFX volume"}
+            className="brass-slider mt-1.5 w-full"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function AppHeader() {
   const pathname = usePathname();
   const hydrate = useProfileStore((s) => s.hydrate);
-  const profile = useProfileStore((s) => s.profile);
+  const xp = useProfileStore((s) => s.profile.xp);
+  const chips = useProfileStore((s) => s.profile.chips);
   const locale = useProfileStore((s) => s.locale);
   const muted = useProfileStore((s) => s.muted);
   const setLocale = useProfileStore((s) => s.setLocale);
   const toggleMute = useProfileStore((s) => s.toggleMute);
 
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const mixerRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     hydrate();
   }, [hydrate]);
 
+  useEffect(() => {
+    if (!mixerOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (mixerRef.current && !mixerRef.current.contains(e.target as Node)) {
+        setMixerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMixerOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mixerOpen]);
+
   const dict = DICTIONARIES[locale];
-  const levelInfo = computeLevelInfo(profile.xp);
+  const levelInfo = computeLevelInfo(xp);
 
   const navItems = [
     { href: "/", label: dict.nav.play, icon: Spade },
@@ -41,10 +181,12 @@ export function AppHeader() {
   ];
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[rgba(212,168,87,0.22)] bg-[#120e0b]/95 backdrop-blur-sm">
+    <header className="sticky top-0 z-40 border-b border-[rgba(212,168,87,0.22)] bg-[#100c09]/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-1 px-2 py-2 sm:gap-3 sm:px-5">
         <Link
           href="/"
+          prefetch={true}
+          onClick={() => audioEngine.play("ui_tab")}
           className="group flex shrink-0 items-center gap-1.5 rounded-md py-1 focus-visible:outline-2 sm:gap-2"
           aria-label="RustyHead Home"
         >
@@ -60,14 +202,9 @@ export function AppHeader() {
               <circle cx="12" cy="11.5" r="2.2" fill="#a94712" />
             </svg>
           </span>
-          <div className="flex flex-col leading-none">
-            <span className="font-display text-sm font-bold tracking-tight whitespace-nowrap text-[#f4efe4] sm:text-lg">
-              RustyHead
-            </span>
-            <span className="hidden text-[11px] font-medium whitespace-nowrap text-[#cbbda3] lg:block">
-              {locale === "es" ? "Carecaca · Motor Rust" : "Carecaca · Rust Engine"}
-            </span>
-          </div>
+          <span className="font-display text-sm font-bold tracking-tight whitespace-nowrap text-[#f4efe4] sm:text-lg">
+            RustyHead
+          </span>
         </Link>
 
         <nav aria-label="Primary navigation" className="flex items-center gap-0.5 sm:gap-1">
@@ -78,6 +215,8 @@ export function AppHeader() {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={true}
+                onClick={() => audioEngine.play("ui_tab")}
                 title={item.label}
                 aria-current={active ? "page" : undefined}
                 className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-md text-sm font-medium whitespace-nowrap transition-colors sm:h-10 sm:w-auto sm:px-3 ${
@@ -96,6 +235,8 @@ export function AppHeader() {
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           <Link
             href="/stats"
+            prefetch={true}
+            onClick={() => audioEngine.play("ui_tab")}
             className="hidden min-h-[38px] items-center gap-2 rounded-md border border-[rgba(212,168,87,0.24)] bg-[#1b1511] px-2.5 text-xs whitespace-nowrap transition-colors hover:border-[#d4a857]/50 lg:flex"
             title={locale === "es" ? levelInfo.titleEs : levelInfo.titleEn}
           >
@@ -105,7 +246,7 @@ export function AppHeader() {
             <span className="h-3 w-px bg-[#d4a857]/25" aria-hidden="true" />
             <span className="flex items-center gap-1 font-mono-tabular font-semibold text-[#f4efe4]">
               <Coins className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
-              {profile.chips}
+              {chips}
             </span>
           </Link>
 
@@ -115,28 +256,51 @@ export function AppHeader() {
             className="flex h-9 items-center gap-1 rounded-md border border-[rgba(212,168,87,0.25)] bg-[#1b1511] px-2 text-xs font-semibold text-[#e6dac3] transition-colors hover:border-[#d4a857]/60 hover:text-white sm:h-10"
             aria-label={
               locale === "en"
-                ? "Switch language to Chilean Spanish"
+                ? "Switch language to Spanish"
                 : "Cambiar idioma a Inglés"
             }
-            title={locale === "en" ? "Switch to Español (Chile)" : "Switch to English"}
+            title={locale === "en" ? "Cambiar a Español" : "Switch to English"}
           >
             <Globe className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
             <span>{locale === "en" ? "EN" : "ES"}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={toggleMute}
-            className="flex h-9 w-9 items-center justify-center rounded-md border border-[rgba(212,168,87,0.25)] bg-[#1b1511] text-[#e6dac3] transition-colors hover:border-[#d4a857]/60 hover:text-white sm:h-10 sm:w-10"
-            aria-label={muted ? dict.table.soundOff : dict.table.soundOn}
-            title={muted ? dict.table.soundOff : dict.table.soundOn}
-          >
-            {muted ? (
-              <VolumeX className="h-4 w-4 text-[#b39f81]" aria-hidden="true" />
-            ) : (
-              <Volume2 className="h-4 w-4 text-[#d4a857]" aria-hidden="true" />
-            )}
-          </button>
+          {/* Compact Audio Controls: Master Mute + lazy-mounted 3-channel Mixer Popover */}
+          <div ref={mixerRef} className="relative flex items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="flex h-9 w-9 items-center justify-center rounded-md border border-[rgba(212,168,87,0.25)] bg-[#1b1511] text-[#e6dac3] transition-colors hover:border-[#d4a857]/60 hover:text-white sm:h-10 sm:w-10"
+              aria-label={muted ? dict.table.soundOff : dict.table.soundOn}
+              title={muted ? dict.table.soundOff : dict.table.soundOn}
+            >
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-[#b39f81]" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-[#d4a857]" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.play("ui_click");
+                setMixerOpen((v) => !v);
+              }}
+              aria-expanded={mixerOpen}
+              aria-label={locale === "es" ? "Mezclador de audio" : "Audio mixer"}
+              title={locale === "es" ? "Música y Ambiente" : "Music & Ambience"}
+              className={`hidden h-10 w-10 items-center justify-center rounded-md border transition-colors sm:flex ${
+                mixerOpen
+                  ? "border-[#d4a857] bg-[#2a1e15] text-[#f4efe4]"
+                  : "border-[rgba(212,168,87,0.25)] bg-[#1b1511] text-[#e6dac3] hover:border-[#d4a857]/60"
+              }`}
+            >
+              <Sliders className="h-4 w-4 text-[#d4a857]" aria-hidden="true" />
+            </button>
+
+            {mixerOpen ? <AudioMixerPopover locale={locale} /> : null}
+          </div>
         </div>
       </div>
     </header>
