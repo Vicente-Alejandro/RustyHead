@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRightLeft,
@@ -20,6 +20,11 @@ import { AnimatePresence, domAnimation, LazyMotion, m, MotionConfig } from "moti
 import { MatchResultsModal } from "@/components/MatchResultsModal";
 import { OpponentSeat } from "@/components/OpponentSeat";
 import { PlayingCard } from "@/components/PlayingCard";
+import {
+  type AnchorPoint,
+  type FlightEvent,
+  TableFlightLayer,
+} from "@/components/TableFlightLayer";
 import { audioEngine } from "@/lib/audio";
 import { formatLatestEventFeed, resolveEventAudio } from "@/lib/event-format";
 import { DICTIONARIES, POWER_BADGES } from "@/lib/i18n";
@@ -48,11 +53,33 @@ interface FeltCallout {
   tone: "ember" | "gold" | "teal";
 }
 
+interface PlayFlightVector {
+  dx: number;
+  dy: number;
+  playedIds: number[];
+  blindCardId: number | null;
+  durSec: number;
+}
+
+interface TableAnchorCache {
+  discard: AnchorPoint;
+  draw: AnchorPoint;
+  burned: AnchorPoint;
+  humanHand: AnchorPoint;
+  humanReserve: AnchorPoint;
+  humanBlinds: Array<AnchorPoint | null>;
+  seats: Map<number, AnchorPoint>;
+}
+
 const TEMPO_MS: Record<BotTempo, number> = {
   relaxed: 640,
   crisp: 360,
   turbo: 190,
 };
+
+const COMBO_STAGGER_SEC = [0, 0.034, 0.06, 0.08];
+const EASE_OUT_TUPLE: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const EASE_OUT_CSS = "cubic-bezier(0.23, 1, 0.32, 1)";
 
 const QUICK_RULES_POWERS: Array<{ rank: string; power: CardPower }> = [
   { rank: "2", power: "reset" },
@@ -76,6 +103,7 @@ function formatCardCode(card: Card): string {
   return card.suit ? `${rank}${SUIT_GLYPH[card.suit]}` : rank;
 }
 
+/** High-signal felt callouts reserved strictly for pivotal table swings (zero frequent noise). */
 function deriveImpactCallout(
   events: GameEvent[],
   locale: "en" | "es",
@@ -131,14 +159,19 @@ function deriveImpactCallout(
         tone: "gold",
       };
     }
-    if (ev.type === "cards_played" && ev.cards[0]?.rank === "two") {
-      return {
-        label: "RESET",
-        tone: "teal",
-      };
-    }
   }
   return null;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) {
@@ -152,13 +185,41 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     FELT_CATALOG.find((f) => f.id === profile.equippedFelt) ?? FELT_CATALOG[0]!;
 
   const sessionRef = useRef<RustyHeadSession | null>(null);
+  const snapshotRef = useRef<GameSnapshot | null>(null);
   const settledMatchRef = useRef<boolean>(false);
   const prevWasHumanTurnRef = useRef<boolean>(false);
   const burnTimerRef = useRef<number | null>(null);
   const victimTimerRef = useRef<number | null>(null);
   const calloutTimerRef = useRef<number | null>(null);
   const calloutSeqRef = useRef<number>(0);
+  const flightSeqRef = useRef<number>(0);
+
+  // Cached DOM geometry refs (measured ONLY via ResizeObserver — zero per-turn reflows!)
+  const feltRef = useRef<HTMLDivElement | null>(null);
+  const opponentsScrollRef = useRef<HTMLElement | null>(null);
+  const centerArenaRef = useRef<HTMLDivElement | null>(null);
+  const discardWellRef = useRef<HTMLDivElement | null>(null);
+  const drawWellRef = useRef<HTMLDivElement | null>(null);
+  const burnedWellRef = useRef<HTMLDivElement | null>(null);
+  const humanHandRef = useRef<HTMLDivElement | null>(null);
+  const humanReserveRef = useRef<HTMLDivElement | null>(null);
+  const humanBlindRefs = useRef<Array<HTMLDivElement | null>>([null, null, null]);
   const seatRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const directionIconRef = useRef<HTMLSpanElement | null>(null);
+  const calloutElRef = useRef<HTMLDivElement | null>(null);
+  const recoilAnimRef = useRef<Animation | null>(null);
+  const dirAnimRef = useRef<Animation | null>(null);
+  const calloutAnimRef = useRef<Animation | null>(null);
+
+  const anchorsRef = useRef<TableAnchorCache>({
+    discard: { x: 400, y: 240 },
+    draw: { x: 260, y: 240 },
+    burned: { x: 540, y: 240 },
+    humanHand: { x: 460, y: 420 },
+    humanReserve: { x: 280, y: 420 },
+    humanBlinds: [null, null, null],
+    seats: new Map(),
+  });
 
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -169,16 +230,134 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   const [burnPulse, setBurnPulse] = useState(false);
   const [victimPulseId, setVictimPulseId] = useState<number | null>(null);
   const [callout, setCallout] = useState<FeltCallout | null>(null);
-  const [lastPlayFromHuman, setLastPlayFromHuman] = useState(true);
+  const [flights, setFlights] = useState<FlightEvent[]>([]);
+  const [playFlight, setPlayFlight] = useState<PlayFlightVector>({
+    dx: 0,
+    dy: 44,
+    playedIds: [],
+    blindCardId: null,
+    durSec: 0.18,
+  });
   const [watchFast, setWatchFast] = useState(false);
   const [showQuickRules, setShowQuickRules] = useState(false);
   const [settlement, setSettlement] = useState<MatchSettlement | null>(null);
+
+  snapshotRef.current = snapshot;
+
+  const measureAnchors = useCallback(() => {
+    const felt = feltRef.current;
+    if (!felt) return;
+    const fRect = felt.getBoundingClientRect();
+    if (fRect.width === 0 || fRect.height === 0) return;
+
+    const centerOf = (el: HTMLElement | null, fallback: AnchorPoint): AnchorPoint => {
+      if (!el) return fallback;
+      const r = el.getBoundingClientRect();
+      return {
+        x: r.left - fRect.left + r.width * 0.5,
+        y: r.top - fRect.top + r.height * 0.5,
+      };
+    };
+
+    const nextSeats = new Map<number, AnchorPoint>();
+    seatRefs.current.forEach((el, pid) => {
+      nextSeats.set(pid, centerOf(el, { x: fRect.width * 0.5, y: 72 }));
+    });
+
+    anchorsRef.current = {
+      discard: centerOf(discardWellRef.current, { x: fRect.width * 0.5, y: fRect.height * 0.48 }),
+      draw: centerOf(drawWellRef.current, { x: fRect.width * 0.34, y: fRect.height * 0.48 }),
+      burned: centerOf(burnedWellRef.current, { x: fRect.width * 0.66, y: fRect.height * 0.48 }),
+      humanHand: centerOf(humanHandRef.current, { x: fRect.width * 0.6, y: fRect.height * 0.82 }),
+      humanReserve: centerOf(humanReserveRef.current, { x: fRect.width * 0.34, y: fRect.height * 0.82 }),
+      humanBlinds: [0, 1, 2].map((i) =>
+        humanBlindRefs.current[i]
+          ? centerOf(humanBlindRefs.current[i]!, { x: fRect.width * 0.34, y: fRect.height * 0.82 })
+          : null,
+      ),
+      seats: nextSeats,
+    };
+  }, []);
+
+  const hasSnapshot = snapshot !== null;
+  const snapshotPhase = snapshot?.phase ?? null;
+  const snapshotEscaped = snapshot?.human_escaped ?? false;
+  const hasErrorBanner = Boolean(errorMessage);
+
+  useLayoutEffect(() => {
+    if (!hasSnapshot) return;
+    measureAnchors();
+    const felt = feltRef.current;
+    if (!felt) return;
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => measureAnchors());
+      observer.observe(felt);
+    }
+    window.addEventListener("resize", measureAnchors, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measureAnchors);
+    };
+  }, [hasSnapshot, snapshotPhase, snapshotEscaped, hasErrorBanner, measureAnchors]);
+
+  const removeFlight = useCallback((id: number) => {
+    setFlights((prev) => prev.filter((f) => f.id !== id));
+  }, []);
+
+  // Interruptible WAAPI felt callout animation (useLayoutEffect + per-segment easing prevents flash/warp)
+  useLayoutEffect(() => {
+    const el = calloutElRef.current;
+    if (!callout || !el || typeof el.animate !== "function") return;
+
+    calloutAnimRef.current?.cancel();
+    const reduced = prefersReducedMotion();
+    calloutAnimRef.current = el.animate(
+      reduced
+        ? [
+            { opacity: 0, offset: 0, easing: "ease" },
+            { opacity: 1, offset: 0.2, easing: "linear" },
+            { opacity: 1, offset: 0.78, easing: "ease" },
+            { opacity: 0, offset: 1 },
+          ]
+        : [
+            {
+              opacity: 0,
+              transform: "translate3d(-50%, -44%, 0) scale(0.94)",
+              offset: 0,
+              easing: EASE_OUT_CSS,
+            },
+            {
+              opacity: 1,
+              transform: "translate3d(-50%, -52%, 0) scale(1.03)",
+              offset: 0.24,
+              easing: "linear",
+            },
+            {
+              opacity: 1,
+              transform: "translate3d(-50%, -54%, 0) scale(1)",
+              offset: 0.76,
+              easing: EASE_OUT_CSS,
+            },
+            {
+              opacity: 0,
+              transform: "translate3d(-50%, -64%, 0) scale(0.96)",
+              offset: 1,
+            },
+          ],
+      { duration: 760, easing: "linear", fill: "both" },
+    );
+  }, [callout]);
 
   useEffect(() => {
     return () => {
       if (burnTimerRef.current !== null) window.clearTimeout(burnTimerRef.current);
       if (victimTimerRef.current !== null) window.clearTimeout(victimTimerRef.current);
       if (calloutTimerRef.current !== null) window.clearTimeout(calloutTimerRef.current);
+      recoilAnimRef.current?.cancel();
+      dirAnimRef.current?.cancel();
+      calloutAnimRef.current?.cancel();
     };
   }, []);
 
@@ -189,20 +368,79 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     };
   }, []);
 
+  const triggerMatRecoil = useCallback(() => {
+    if (prefersReducedMotion()) return;
+    const el = centerArenaRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    recoilAnimRef.current?.cancel();
+    recoilAnimRef.current = el.animate(
+      [
+        { transform: "translate3d(0, 0, 0)", easing: EASE_OUT_CSS },
+        { transform: "translate3d(-3px, 2px, 0)", easing: "linear" },
+        { transform: "translate3d(3px, -2px, 0)", easing: "linear" },
+        { transform: "translate3d(-1.5px, 1px, 0)", easing: EASE_OUT_CSS },
+        { transform: "translate3d(0, 0, 0)" },
+      ],
+      { duration: 180, easing: "linear" },
+    );
+  }, []);
+
   const triggerFeedbackForSnapshot = useCallback(
-    (next: GameSnapshot) => {
+    (prev: GameSnapshot | null, next: GameSnapshot) => {
       const audio = resolveEventAudio(next.last_events, next.human_player_id);
       if (audio) {
         audioEngine.play(audio.cue, audio.intensity);
       }
 
+      const reduced = prefersReducedMotion();
+      const isTurbo = botTempo === "turbo";
+      const anchors = anchorsRef.current;
+
+      const seatOrigin = (pid: number, zone?: string): AnchorPoint => {
+        if (pid === next.human_player_id) {
+          return zone === "face_up" || zone === "face_down"
+            ? anchors.humanReserve
+            : anchors.humanHand;
+        }
+        return anchors.seats.get(pid) ?? { x: anchors.discard.x, y: 72 };
+      };
+
+      const blindWin = next.last_events.find((e) => e.type === "blind_flip_succeeded");
+      const blindWinCardId =
+        blindWin && blindWin.type === "blind_flip_succeeded" ? blindWin.card.id : null;
+
+      // 1. True Seat-Origin Card Flight Vector (cards_played)
       const playEvent = next.last_events.find((e) => e.type === "cards_played");
       if (playEvent && playEvent.type === "cards_played") {
-        setLastPlayFromHuman(playEvent.player_id === next.human_player_id);
+        const src = seatOrigin(playEvent.player_id, playEvent.from_zone);
+        const dx = reduced ? 0 : clamp(src.x - anchors.discard.x, -340, 340);
+        const dy = reduced ? 0 : clamp(src.y - anchors.discard.y, -240, 240);
+        const dist = Math.hypot(dx, dy);
+        const baseMs = clamp(dist * 0.34, 150, 225);
+        const clampedMs = reduced
+          ? 120
+          : watchFast
+            ? 65
+            : isTurbo
+              ? Math.min(baseMs, 115)
+              : baseMs;
+
+        setPlayFlight({
+          dx,
+          dy,
+          playedIds: playEvent.cards.map((c) => c.id),
+          blindCardId: !watchFast && !reduced ? blindWinCardId : null,
+          durSec: clampedMs / 1000,
+        });
+
+        if (playEvent.cards.length >= 3 && !watchFast) {
+          triggerMatRecoil();
+        }
       }
 
+      // 2. High-signal felt callout (strictly rare events)
       const nextCallout = deriveImpactCallout(next.last_events, locale);
-      if (nextCallout) {
+      if (nextCallout && !watchFast) {
         if (calloutTimerRef.current !== null) {
           window.clearTimeout(calloutTimerRef.current);
         }
@@ -211,30 +449,188 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
         calloutTimerRef.current = window.setTimeout(() => {
           setCallout(null);
           calloutTimerRef.current = null;
-        }, 880);
+        }, 780);
       }
 
+      // Collect all flights for this turn in one batch so same-turn combos (e.g. blind 10 -> burn) never erase each other
+      const allowFlights = !watchFast && !reduced;
+      const sweepDur = isTurbo ? 135 : 230;
+      const flipScale = isTurbo ? 0.65 : 1.0;
+      const turnFlights: FlightEvent[] = [];
+      let clearPriorTurns = false;
+
+      // 3. Swap Cross-Slide (swap_performed)
+      const swapEv = next.last_events.find((e) => e.type === "swap_performed");
+      if (swapEv && swapEv.type === "swap_performed" && allowFlights) {
+        flightSeqRef.current += 1;
+        turnFlights.push({
+          id: flightSeqRef.current,
+          kind: "swap",
+          handCard: swapEv.hand_card,
+          faceUpCard: swapEv.face_up_card,
+          handAnchor: anchors.humanHand,
+          reserveAnchor: anchors.humanReserve,
+        });
+      }
+
+      // 4. 3D Blind-Card Flip Reveal (blind_flip_succeeded / blind_flip_failed)
+      if (blindWin && blindWin.type === "blind_flip_succeeded" && allowFlights) {
+        const fromPt =
+          blindWin.player_id === next.human_player_id
+            ? (anchors.humanBlinds[blindWin.slot_index] ?? anchors.humanReserve)
+            : seatOrigin(blindWin.player_id);
+        flightSeqRef.current += 1;
+        turnFlights.push({
+          id: flightSeqRef.current,
+          kind: "blind_flip",
+          card: blindWin.card,
+          from: fromPt,
+          center: anchors.discard,
+          bustTo: null,
+          durationScale: flipScale,
+        });
+      }
+
+      const blindFail = next.last_events.find((e) => e.type === "blind_flip_failed");
+      if (blindFail && blindFail.type === "blind_flip_failed" && allowFlights) {
+        clearPriorTurns = true;
+        const isHuman = blindFail.player_id === next.human_player_id;
+        const fromPt = isHuman
+          ? (anchors.humanBlinds[blindFail.slot_index] ?? anchors.humanReserve)
+          : seatOrigin(blindFail.player_id);
+        const bustTo = seatOrigin(blindFail.player_id, "hand");
+        flightSeqRef.current += 1;
+        turnFlights.push({
+          id: flightSeqRef.current,
+          kind: "blind_flip",
+          card: blindFail.card,
+          from: fromPt,
+          center: anchors.discard,
+          bustTo,
+          durationScale: flipScale,
+        });
+        const prevCards = prev?.play_pile_preview ?? [];
+        if (prevCards.length > 0) {
+          flightSeqRef.current += 1;
+          turnFlights.push({
+            id: flightSeqRef.current,
+            kind: "sweep",
+            cards: prevCards.slice(-4),
+            from: anchors.discard,
+            to: bustTo,
+            durationMs: sweepDur,
+          });
+        }
+      }
+
+      // 5. Physical Burn Sweep + WAAPI Discard-Mat Recoil (pile_burned)
       const burned = next.last_events.some((e) => e.type === "pile_burned");
       if (burned) {
-        if (burnTimerRef.current !== null) window.clearTimeout(burnTimerRef.current);
-        setBurnPulse(true);
-        burnTimerRef.current = window.setTimeout(() => {
-          setBurnPulse(false);
-          burnTimerRef.current = null;
-        }, 380);
+        clearPriorTurns = true;
+        if (!watchFast) {
+          if (burnTimerRef.current !== null) window.clearTimeout(burnTimerRef.current);
+          setBurnPulse(true);
+          burnTimerRef.current = window.setTimeout(() => {
+            setBurnPulse(false);
+            burnTimerRef.current = null;
+          }, 300);
+          triggerMatRecoil();
+        }
+        if (allowFlights) {
+          const prevCards = prev?.play_pile_preview ?? [];
+          const playedCards =
+            playEvent && playEvent.type === "cards_played" ? playEvent.cards : [];
+          const burnCards = [...prevCards.slice(-3), ...playedCards.slice(-1)].slice(-4);
+          if (burnCards.length > 0) {
+            flightSeqRef.current += 1;
+            turnFlights.push({
+              id: flightSeqRef.current,
+              kind: "sweep",
+              cards: burnCards,
+              from: anchors.discard,
+              to: anchors.burned,
+              charred: true,
+              durationMs: sweepDur,
+            });
+          }
+        }
       }
 
+      // 6. Pile Sweep into Hand / Seat on Pickup or Joker Dump
       const dumpEvent = next.last_events.find((e) => e.type === "joker_dumped");
       if (dumpEvent && dumpEvent.type === "joker_dumped") {
+        clearPriorTurns = true;
         if (victimTimerRef.current !== null) window.clearTimeout(victimTimerRef.current);
         setVictimPulseId(dumpEvent.victim_player_id);
         victimTimerRef.current = window.setTimeout(() => {
           setVictimPulseId(null);
           victimTimerRef.current = null;
-        }, 650);
+        }, 560);
+
+        if (allowFlights && prev && prev.play_pile_preview.length > 0) {
+          flightSeqRef.current += 1;
+          turnFlights.push({
+            id: flightSeqRef.current,
+            kind: "sweep",
+            cards: prev.play_pile_preview.slice(-4),
+            from: anchors.discard,
+            to: seatOrigin(dumpEvent.victim_player_id, "hand"),
+            durationMs: sweepDur,
+          });
+        }
+      } else {
+        const pickEvent = next.last_events.find((e) => e.type === "pile_picked_up");
+        if (pickEvent && pickEvent.type === "pile_picked_up" && !blindFail) {
+          clearPriorTurns = true;
+          if (allowFlights && prev && prev.play_pile_preview.length > 0) {
+            flightSeqRef.current += 1;
+            turnFlights.push({
+              id: flightSeqRef.current,
+              kind: "sweep",
+              cards: prev.play_pile_preview.slice(-4),
+              from: anchors.discard,
+              to: seatOrigin(pickEvent.player_id, "hand"),
+              durationMs: sweepDur,
+            });
+          }
+        }
+      }
+
+      // 7. Direction Reversal Icon Spin + Subtle Transient Brass Arc
+      const revEvent = next.last_events.find((e) => e.type === "direction_reversed");
+      if (revEvent && revEvent.type === "direction_reversed" && allowFlights) {
+        const iconEl = directionIconRef.current;
+        if (iconEl && typeof iconEl.animate === "function") {
+          dirAnimRef.current?.cancel();
+          const dir = revEvent.new_direction === "clockwise" ? 1 : -1;
+          dirAnimRef.current = iconEl.animate(
+            [
+              { transform: `rotate(${-dir * 180}deg)` },
+              { transform: "rotate(0deg)" },
+            ],
+            { duration: 220, easing: EASE_OUT_CSS },
+          );
+        }
+        flightSeqRef.current += 1;
+        turnFlights.push({
+          id: flightSeqRef.current,
+          kind: "reverse_arc",
+          center: anchors.discard,
+          clockwise: revEvent.new_direction === "clockwise",
+        });
+      }
+
+      if (turnFlights.length > 0) {
+        const limit = isTurbo ? 2 : 4;
+        setFlights((prevFlights) => {
+          const base = clearPriorTurns ? [] : prevFlights;
+          return [...base, ...turnFlights].slice(-Math.max(limit, turnFlights.length));
+        });
+      } else if (clearPriorTurns) {
+        setFlights([]);
       }
     },
-    [locale],
+    [botTempo, locale, watchFast, triggerMatRecoil],
   );
 
   // Initialize match session whenever config changes.
@@ -249,6 +645,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     setSwapHandCardId(null);
     setSwapFaceUpCardId(null);
     setCallout(null);
+    setFlights([]);
     setErrorMessage(null);
     audioEngine.setIntensity("normal");
 
@@ -307,13 +704,14 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       const session = sessionRef.current;
       if (!session) return;
       try {
+        const prev = snapshotRef.current;
         const next = session.applyAction(action);
         setSelectedCardIds([]);
         setSwapHandCardId(null);
         setSwapFaceUpCardId(null);
         setErrorMessage(null);
         setSnapshot(next);
-        triggerFeedbackForSnapshot(next);
+        triggerFeedbackForSnapshot(prev, next);
       } catch (err: unknown) {
         setErrorMessage(err instanceof Error ? err.message : "Invalid action.");
       }
@@ -326,10 +724,12 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     const session = sessionRef.current;
     if (!session) return;
     try {
+      const prev = snapshotRef.current;
+      setFlights([]);
       const next = session.simulateToFinish();
       setErrorMessage(null);
       setSnapshot(next);
-      triggerFeedbackForSnapshot(next);
+      triggerFeedbackForSnapshot(prev, next);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : "Simulation failed.");
     }
@@ -353,10 +753,11 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       const session = sessionRef.current;
       if (!session) return;
       try {
+        const prev = snapshotRef.current;
         const next = session.stepBot();
         setErrorMessage(null);
         setSnapshot(next);
-        triggerFeedbackForSnapshot(next);
+        triggerFeedbackForSnapshot(prev, next);
       } catch (err: unknown) {
         setErrorMessage(err instanceof Error ? err.message : "Bot turn error.");
       }
@@ -496,7 +897,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     setSelectedCardIds(allIds);
   }, [selectedCardIds, activeZoneCards, playableSet]);
 
-  // Global keyboard shortcuts — cleanly yield to focused interactive controls.
+  // Global keyboard shortcuts — zero animation overhead, cleanly yield to focused controls.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!snapshot || !humanPlayer) return;
@@ -525,7 +926,6 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
 
       if (e.key === "Enter" && !isOnInteractiveControl) {
         if (snapshot.phase === "swap_setup") {
-          // Guard against accidentally locking setup mid-swap when one card is already picked
           if (swapHandCardId !== null || swapFaceUpCardId !== null) return;
           e.preventDefault();
           audioEngine.play("ui_click");
@@ -558,15 +958,19 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     handlePlaySelected,
   ]);
 
-  // Auto-scroll active opponent into view on narrow mobile horizontal seat strips.
+  // Auto-scroll active opponent into view on narrow mobile strips (respecting reduced motion).
   useEffect(() => {
-    if (!snapshot || snapshot.phase !== "playing") return;
+    if (!snapshot || snapshot.phase !== "playing" || watchFast) return;
     if (typeof window === "undefined" || window.innerWidth >= 640) return;
     const el = seatRefs.current.get(snapshot.current_player_id);
     if (el) {
-      el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+      el.scrollIntoView({
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+        inline: "center",
+        block: "nearest",
+      });
     }
-  }, [snapshot?.current_player_id, snapshot?.phase, snapshot]);
+  }, [snapshot?.current_player_id, snapshot?.phase, snapshot, watchFast]);
 
   if (errorMessage && !snapshot) {
     return (
@@ -660,11 +1064,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   return (
     <LazyMotion features={domAnimation}>
       <MotionConfig reducedMotion="user">
-        <div
-          className={`poker-room-floor flex flex-1 flex-col items-center justify-between px-2 py-2.5 sm:px-5 sm:py-3 ${
-            burnPulse ? "animate-burn-recoil" : ""
-          }`}
-        >
+        <div className="poker-room-floor flex flex-1 flex-col items-center justify-between px-2 py-2.5 sm:px-5 sm:py-3">
           {/* Floating Top Parlor Utility Strip (above the leather bolster) */}
           <div className="relative z-20 mx-auto mb-2.5 flex w-full max-w-7xl flex-wrap items-center justify-between gap-2">
             <button
@@ -696,11 +1096,13 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                     : dict.table.directionCcw
                 }
               >
-                {snapshot.direction === "clockwise" ? (
-                  <RotateCw className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
-                ) : (
-                  <RotateCcw className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
-                )}
+                <span ref={directionIconRef} className="inline-flex">
+                  {snapshot.direction === "clockwise" ? (
+                    <RotateCw className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                  )}
+                </span>
                 <span className="hidden sm:inline">
                   {snapshot.direction === "clockwise"
                     ? dict.table.directionCw
@@ -730,6 +1132,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
           <div className="poker-table-rail mx-auto flex w-full max-w-[1340px] flex-1 flex-col">
             <div className="poker-table-bezel flex flex-1 flex-col">
               <div
+                ref={feltRef}
                 className="poker-table-felt flex flex-1 flex-col justify-between px-4 py-5 sm:px-9 sm:py-7 lg:px-14 lg:py-9"
                 style={
                   {
@@ -738,8 +1141,17 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                   } as React.CSSProperties
                 }
               >
+                {/* GPU-Only Spatial Flight Layer (pile sweeps, 3D blind flips, swaps, reverse arcs) */}
+                <TableFlightLayer
+                  flights={flights}
+                  backId={profile.equippedCardBack}
+                  onFlightComplete={removeFlight}
+                />
+
                 {/* Upper Felt Arc: Seated Opponents directly on the baize */}
                 <section
+                  ref={opponentsScrollRef}
+                  onScroll={measureAnchors}
                   aria-label="Opponents"
                   className={`relative z-10 w-full min-w-0 max-w-full ${opponentContainerClass}`}
                 >
@@ -791,7 +1203,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                   ) : null}
 
                   {snapshot.human_escaped && snapshot.phase === "playing" ? (
-                    <div className="mb-3 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#4ade80]/55 bg-[#10261a]/95 px-4 py-2.5 shadow-lg">
+                    <div className="modal-surface-enter mb-3 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#4ade80]/55 bg-[#10261a]/95 px-4 py-2.5 shadow-lg">
                       <div>
                         <p className="font-display text-base font-bold text-[#bbf7d0]">
                           {dict.table.escapedBannerTitle(humanPlayer.finish_rank ?? 1)}
@@ -813,6 +1225,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                           type="button"
                           onClick={() => {
                             audioEngine.play("ui_click");
+                            setFlights([]);
                             setWatchFast(true);
                           }}
                           className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
@@ -829,7 +1242,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                   ) : null}
 
                   {snapshot.phase === "swap_setup" ? (
-                    <div className="mb-3 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d4a857]/55 bg-[#19120d]/94 px-4 py-2.5 shadow-xl backdrop-blur-xs">
+                    <div className="modal-surface-enter mb-3 flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d4a857]/55 bg-[#19120d]/94 px-4 py-2.5 shadow-xl backdrop-blur-xs">
                       <div className="flex items-center gap-2.5">
                         <ArrowRightLeft
                           className="h-5 w-5 shrink-0 text-[#d4a857]"
@@ -859,11 +1272,17 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                     </div>
                   ) : null}
 
-                  {/* Physical Card Wells printed into the wool baize (ZERO dashed orbit circle!) */}
-                  <div className="relative flex items-center justify-center gap-3 sm:gap-12">
+                  {/* Physical Card Wells printed into the wool baize (mat-scoped WAAPI recoil!) */}
+                  <div
+                    ref={centerArenaRef}
+                    className="relative flex items-center justify-center gap-3 sm:gap-12"
+                  >
                     {/* Draw Deck */}
                     <div className="flex flex-col items-center gap-1.5 sm:gap-2">
-                      <div className="felt-card-mat relative flex h-[108px] w-[78px] items-center justify-center sm:h-[148px] sm:w-[107px]">
+                      <div
+                        ref={drawWellRef}
+                        className="felt-card-mat relative flex h-[108px] w-[78px] items-center justify-center sm:h-[148px] sm:w-[107px]"
+                      >
                         {constraint.draw_count > 0 ? (
                           <div className="relative h-[100px] w-[72px] sm:h-[144px] sm:w-[103px]">
                             {constraint.draw_count > 10 ? (
@@ -892,13 +1311,18 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
 
                     {/* Center Discard Well */}
                     <div className="flex flex-col items-center gap-1.5 sm:gap-2">
-                      <div className="felt-card-mat relative flex h-[114px] w-[84px] items-center justify-center sm:h-[154px] sm:w-[114px]">
-                        {/* Theatrical brief impact callout anchored over the discard well (never collides with opponent seats) */}
+                      <div
+                        ref={discardWellRef}
+                        className="felt-card-mat relative flex h-[114px] w-[84px] items-center justify-center sm:h-[154px] sm:w-[114px]"
+                      >
+                        {/* Interruptible WAAPI felt callout anchored inside the Discard Well */}
                         {callout ? (
                           <div
                             key={callout.id}
+                            ref={calloutElRef}
                             aria-hidden="true"
-                            className={`animate-felt-callout pointer-events-none absolute top-1/2 left-1/2 z-40 -translate-x-1/2 -translate-y-1/2 rounded-full border px-3 py-1 font-display text-xs font-extrabold tracking-wide whitespace-nowrap shadow-2xl sm:px-3.5 sm:text-sm ${
+                            style={{ opacity: 0 }}
+                            className={`pointer-events-none absolute top-1/2 left-1/2 z-40 rounded-full border px-3 py-1 font-display text-xs font-extrabold tracking-wide whitespace-nowrap shadow-2xl sm:px-3.5 sm:text-sm ${
                               callout.tone === "ember"
                                 ? "border-[#fb923c] bg-[#451307]/95 text-[#ffedd5]"
                                 : callout.tone === "teal"
@@ -910,14 +1334,14 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                           </div>
                         ) : null}
 
-                        {/* Subtle ember flash on burn without any persistent circle */}
+                        {/* Subtle GPU ember burst on burn (scale 0.92 -> 1.18, never < 0.90) */}
                         <AnimatePresence>
                           {burnPulse ? (
                             <m.div
-                              initial={{ opacity: 0.9, transform: "scale(0.84)" }}
-                              animate={{ opacity: 0, transform: "scale(1.32)" }}
+                              initial={{ opacity: 0.85, transform: "scale(0.92)" }}
+                              animate={{ opacity: 0, transform: "scale(1.18)" }}
                               exit={{ opacity: 0 }}
-                              transition={{ duration: 0.34, ease: [0.23, 1, 0.32, 1] }}
+                              transition={{ duration: 0.28, ease: EASE_OUT_TUPLE }}
                               className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-xl bg-[#dc4a24]/30"
                               aria-hidden="true"
                             >
@@ -937,7 +1361,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                             </span>
                           </div>
                         ) : (
-                          <AnimatePresence initial={false} mode="popLayout">
+                          <AnimatePresence initial={false}>
                             {snapshot.play_pile_preview.map((card, idx) => {
                               const isTop = idx === snapshot.play_pile_preview.length - 1;
                               const offset =
@@ -945,25 +1369,40 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                               const tilt = isTop
                                 ? ((card.id % 5) - 2) * 1.4
                                 : ((card.id % 7) - 3) * 3.2;
-                              const entryY = lastPlayFromHuman ? 44 : -42;
+                              const comboPos = playFlight.playedIds.indexOf(card.id);
+                              const isBlindFlipHandoff = playFlight.blindCardId === card.id;
+                              const staggerDelay = isBlindFlipHandoff
+                                ? 0.21
+                                : comboPos > 0 && !watchFast
+                                  ? (COMBO_STAGGER_SEC[Math.min(comboPos, 3)] ?? 0.08)
+                                  : 0;
                               return (
                                 <m.div
                                   key={card.id}
-                                  initial={{
-                                    opacity: 0,
-                                    transform: `translate3d(0px, ${entryY}px, 0px) scale(0.92) rotate(${tilt * 1.5}deg)`,
-                                  }}
+                                  initial={
+                                    isBlindFlipHandoff
+                                      ? {
+                                          opacity: 0,
+                                          transform: `translate3d(${offset}px, ${offset * 0.45}px, 0px) scale(1) rotate(${tilt}deg)`,
+                                        }
+                                      : {
+                                          opacity: 0.2,
+                                          transform: `translate3d(${playFlight.dx}px, ${playFlight.dy}px, 0px) scale(0.92) rotate(${tilt * 1.4}deg)`,
+                                        }
+                                  }
                                   animate={{
                                     opacity: 1,
                                     transform: `translate3d(${offset}px, ${offset * 0.45}px, 0px) scale(1) rotate(${tilt}deg)`,
                                   }}
                                   exit={{
                                     opacity: 0,
-                                    transform: "translate3d(84px, 0px, 0px) scale(0.86)",
+                                    transform: "translate3d(0px, 0px, 0px) scale(0.92)",
+                                    transition: { duration: 0.11, ease: EASE_OUT_TUPLE },
                                   }}
                                   transition={{
-                                    duration: 0.2,
-                                    ease: [0.23, 1, 0.32, 1],
+                                    duration: isBlindFlipHandoff ? 0.08 : playFlight.durSec,
+                                    delay: staggerDelay,
+                                    ease: EASE_OUT_TUPLE,
                                   }}
                                   className="absolute"
                                   style={{ zIndex: idx + 1 }}
@@ -1012,7 +1451,10 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
 
                     {/* Burned Pile Well: charred physical card stack when burned > 0 */}
                     <div className="flex flex-col items-center gap-1.5 sm:gap-2">
-                      <div className="felt-card-mat relative flex h-[108px] w-[78px] flex-col items-center justify-center sm:h-[148px] sm:w-[107px]">
+                      <div
+                        ref={burnedWellRef}
+                        className="felt-card-mat relative flex h-[108px] w-[78px] flex-col items-center justify-center sm:h-[148px] sm:w-[107px]"
+                      >
                         {constraint.burned_count > 0 ? (
                           <div className="relative flex h-[100px] w-[72px] items-center justify-center sm:h-[144px] sm:w-[103px]">
                             <div className="pointer-events-none absolute inset-0 -rotate-6 brightness-[0.34] sepia-[0.55] saturate-[1.35]">
@@ -1061,7 +1503,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                   className="relative z-10 mx-auto flex w-full max-w-5xl flex-col-reverse items-center justify-center gap-4 pt-1 md:flex-row md:items-end md:gap-12"
                 >
                   {/* 3 Face-Down slots + 3 Face-Up cards resting directly on felt */}
-                  <div className="flex flex-col items-center gap-1.5">
+                  <div ref={humanReserveRef} className="flex flex-col items-center gap-1.5">
                     <span className="font-mono-tabular text-[10px] font-semibold tracking-wider text-[#e2d6bf]/85 uppercase drop-shadow-xs">
                       {dict.table.zoneFaceUp} · {humanPlayer.face_up.length} /{" "}
                       {dict.table.zoneFaceDown} · {humanPlayer.face_down_count}
@@ -1095,6 +1537,9 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                         return (
                           <div
                             key={slotIdx}
+                            ref={(el) => {
+                              humanBlindRefs.current[slotIdx] = el;
+                            }}
                             className="relative h-[100px] w-[70px] sm:h-[112px] sm:w-[78px]"
                           >
                             {hasFaceDown ? (
@@ -1158,7 +1603,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                   </div>
 
                   {/* Interactive Hand Fan directly on the lower baize */}
-                  <div className="flex min-w-0 flex-col items-center">
+                  <div ref={humanHandRef} className="flex min-w-0 flex-col items-center">
                     <span className="font-mono-tabular text-[10px] font-semibold tracking-wider text-[#e2d6bf]/85 uppercase drop-shadow-xs">
                       {dict.table.zoneHand} · {humanPlayer.hand.length}
                     </span>
@@ -1184,7 +1629,6 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                               swapHandCardId === card.id ||
                               selectedCardIds.includes(card.id);
 
-                            // Subtle natural fan curve for <= 10 cards; wrapper handles curve so card hover lift stays silky.
                             const mid = (handCount - 1) / 2;
                             const dist = idx - mid;
                             const spreadDeg =
@@ -1321,7 +1765,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
             </div>
           </section>
 
-          {/* Clean In-Table Quick Rules Modal (helper-badge toggle permanently removed) */}
+          {/* Clean In-Table Quick Rules Modal */}
           {showQuickRules ? (
             <div
               role="dialog"
@@ -1334,7 +1778,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
               }}
             >
               <div
-                className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#d4a857]/40 bg-[#18120e] p-5 shadow-2xl"
+                className="modal-surface-enter max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#d4a857]/40 bg-[#18120e] p-5 shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between border-b border-[rgba(212,168,87,0.18)] pb-3">

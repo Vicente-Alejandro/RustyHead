@@ -50,9 +50,8 @@ export const OpponentSeat = React.memo(function OpponentSeat({
 
   return (
     <div
-      className={`relative flex shrink-0 flex-col items-center gap-2 transition-transform duration-200 ${
-        isVictimPulse ? "-translate-y-1.5 scale-[1.03]" : ""
-      }`}
+      data-victim={isVictimPulse ? "true" : "false"}
+      className="seat-recoil relative flex shrink-0 flex-col items-center gap-2"
     >
       {/* Slim walnut-brass nameplate pill */}
       <div

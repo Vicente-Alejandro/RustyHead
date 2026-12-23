@@ -52,7 +52,7 @@ export function MatchResultsModal({
       aria-labelledby="match-results-heading"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
     >
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#d4a857]/40 bg-[#18120e] p-5 shadow-2xl sm:p-6">
+      <div className="modal-surface-enter max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#d4a857]/40 bg-[#18120e] p-5 shadow-2xl sm:p-6">
         {/* Outcome header */}
         <div className="flex items-start justify-between gap-4 border-b border-[rgba(212,168,87,0.18)] pb-4">
           <div className="flex items-center gap-3">
@@ -102,8 +102,8 @@ export function MatchResultsModal({
             </p>
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#120e0b]">
               <div
-                className="h-full rounded-full bg-[#d4a857] transition-all duration-500"
-                style={{ width: `${levelInfo.progressPct}%` }}
+                className="h-full w-full origin-left rounded-full bg-[#d4a857] transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
+                style={{ transform: `scaleX(${Math.max(0.02, levelInfo.progressPct / 100)})` }}
               />
             </div>
             <p className="mt-1 font-mono-tabular text-[11px] text-[#cbbda3]">

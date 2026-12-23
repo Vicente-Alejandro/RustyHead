@@ -143,7 +143,7 @@ export const PlayingCard = React.memo(function PlayingCard({
         selected
           ? "ring-2 ring-[#e2bd72] shadow-[0_18px_30px_-6px_rgba(0,0,0,0.72)]"
           : isLockedLook
-            ? "translate-y-1.5 brightness-[0.76] contrast-[0.94] shadow-[0_2px_4px_rgba(0,0,0,0.45)] cursor-not-allowed"
+            ? "brightness-[0.76] contrast-[0.94] shadow-[0_2px_4px_rgba(0,0,0,0.45)] cursor-not-allowed"
             : playable
               ? "shadow-[0_2px_4px_rgba(0,0,0,0.52),0_10px_22px_-6px_rgba(0,0,0,0.58)] cursor-pointer"
               : "shadow-[0_2px_4px_rgba(0,0,0,0.48),0_8px_16px_-6px_rgba(0,0,0,0.5)]",
