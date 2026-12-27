@@ -6,14 +6,19 @@ import {
   ChevronUp,
   Dices,
   Flame,
+  Globe,
   Layers,
+  LogIn,
   Play,
+  RefreshCw,
   SlidersHorizontal,
   Users,
+  WifiOff,
 } from "lucide-react";
 import { PlayingCard } from "@/components/PlayingCard";
 import { audioEngine } from "@/lib/audio";
 import { DICTIONARIES } from "@/lib/i18n";
+import { type OnlineClientState } from "@/lib/online-client";
 import { FELT_CATALOG } from "@/lib/progression";
 import { type BotTempo, useProfileStore } from "@/store/useProfileStore";
 import {
@@ -28,6 +33,19 @@ import {
 
 interface LobbyViewProps {
   onStartMatch: (config: MatchConfig) => void;
+  onlineState?: OnlineClientState;
+  initialTab?: "solo" | "online";
+  initialJoinCode?: string;
+  onOpenOnlineTab?: () => void;
+  onHostOnlineRoom?: (params: {
+    nickname: string;
+    rules: HouseRules;
+    seatCount: number;
+    fillBots: boolean;
+    isPublic: boolean;
+  }) => void;
+  onJoinOnlineRoom?: (code: string, nickname: string) => void;
+  onRefreshPublicRooms?: () => void;
 }
 
 /** 5-card iconic classic fan showcasing press-finished CC0 Ace of Spades, Courts, Multi-Pip 7, and Joker. */
@@ -51,16 +69,32 @@ function resolveSeedInput(raw: string): number {
   return Math.min(MAX_SEED, parsed);
 }
 
-export function LobbyView({ onStartMatch }: LobbyViewProps) {
+export function LobbyView({
+  onStartMatch,
+  onlineState,
+  initialTab = "solo",
+  initialJoinCode = "",
+  onOpenOnlineTab,
+  onHostOnlineRoom,
+  onJoinOnlineRoom,
+  onRefreshPublicRooms,
+}: LobbyViewProps) {
   const locale = useProfileStore((s) => s.locale);
   const profile = useProfileStore((s) => s.profile);
   const botTempo = useProfileStore((s) => s.botTempo);
   const setBotTempo = useProfileStore((s) => s.setBotTempo);
+  const setPlayerName = useProfileStore((s) => s.setPlayerName);
 
   const dict = DICTIONARIES[locale];
   const equippedFelt =
     FELT_CATALOG.find((f) => f.id === profile.equippedFelt) ?? FELT_CATALOG[0]!;
 
+  const [lobbyTab, setLobbyTab] = useState<"solo" | "online">(initialTab);
+  const [nicknameDraft, setNicknameDraft] = useState<string>(
+    profile.playerName || "Player",
+  );
+  const [joinCode, setJoinCode] = useState<string>(initialJoinCode);
+  const [showPublicRooms, setShowPublicRooms] = useState<boolean>(false);
   const [playerCount, setPlayerCount] = useState<number>(3);
   const [preset, setPreset] = useState<RulePreset>("chilean_classic");
   const [rules, setRules] = useState<HouseRules>(() =>
@@ -75,6 +109,53 @@ export function LobbyView({ onStartMatch }: LobbyViewProps) {
   useEffect(() => {
     audioEngine.setIntensity("lobby");
   }, []);
+
+  useEffect(() => {
+    if (initialTab === "online") {
+      setLobbyTab("online");
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialJoinCode) {
+      setJoinCode(initialJoinCode);
+      setLobbyTab("online");
+    }
+  }, [initialJoinCode]);
+
+  const resolvedNickname = nicknameDraft.trim() || profile.playerName || "Player";
+
+  const handleSwitchTab = (next: "solo" | "online") => {
+    audioEngine.play("ui_tab");
+    setLobbyTab(next);
+    if (next === "online") {
+      onOpenOnlineTab?.();
+    }
+  };
+
+  const handleHostOnline = () => {
+    audioEngine.play("ui_click");
+    setPlayerName(resolvedNickname);
+    onHostOnlineRoom?.({
+      nickname: resolvedNickname,
+      rules: {
+        ...rules,
+        deck_count: effectiveDeckChoice,
+        strict_mode: strictMode,
+      },
+      seatCount: playerCount,
+      fillBots: true,
+      isPublic: false,
+    });
+  };
+
+  const handleJoinOnline = (codeOverride?: string) => {
+    const clean = (codeOverride ?? joinCode).trim().toUpperCase();
+    if (!clean) return;
+    audioEngine.play("ui_click");
+    setPlayerName(resolvedNickname);
+    onJoinOnlineRoom?.(clean, resolvedNickname);
+  };
 
   // 6 players without Jokers (52 cards) requires 2 decks (54 needed to deal 9 each).
   const oneDeckDisabled = playerCount === 6 && !rules.joker_enabled;
@@ -215,11 +296,228 @@ export function LobbyView({ onStartMatch }: LobbyViewProps) {
                 ))}
               </div>
 
-              {/* Walnut Dealer's Rail: unified single-surface table setup + ONE primary Deal CTA */}
+              {/* Walnut Dealer's Rail: unified single-surface table setup + Solo/Online switch */}
               <section
                 aria-label="Table setup rail"
                 className="w-full rounded-2xl border border-[#d4a857]/38 bg-[#150f0b]/94 p-4 shadow-[0_20px_44px_-12px_rgba(0,0,0,0.8)] backdrop-blur-xs sm:p-5"
               >
+                {/* Mode Pill: Solo vs Bots | Online Table */}
+                {onHostOnlineRoom ? (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(212,168,87,0.14)] pb-3">
+                    <div
+                      role="tablist"
+                      aria-label={locale === "es" ? "Modalidad de mesa" : "Table mode"}
+                      className="inline-flex rounded-xl border border-[rgba(212,168,87,0.24)] bg-[#110c09] p-0.5"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={lobbyTab === "solo"}
+                        onClick={() => handleSwitchTab("solo")}
+                        className={`min-h-[34px] rounded-lg px-3.5 text-xs font-bold transition-colors ${
+                          lobbyTab === "solo"
+                            ? "bg-[#2e2115] text-[#f6f0e2] ring-1 ring-[#e2bd72]/70"
+                            : "text-[#cbbda3] hover:text-[#f6f0e2]"
+                        }`}
+                      >
+                        {dict.lobby.tabSolo}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={lobbyTab === "online"}
+                        onClick={() => handleSwitchTab("online")}
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+                          lobbyTab === "online"
+                            ? "bg-[#2e2115] text-[#f6f0e2] ring-1 ring-[#e2bd72]/70"
+                            : "text-[#cbbda3] hover:text-[#f6f0e2]"
+                        }`}
+                      >
+                        <Globe className="h-3.5 w-3.5 text-[#d4a857]" aria-hidden="true" />
+                        {dict.lobby.tabOnline}
+                      </button>
+                    </div>
+
+                    {lobbyTab === "online" && onlineState?.status === "connected" ? (
+                      <span className="font-mono-tabular text-[11px] font-semibold text-[#86efac]">
+                        {locale === "es" ? "Servidor en línea" : "Online ready"}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {lobbyTab === "online" && onHostOnlineRoom ? (
+                  <div>
+                    {onlineState?.status === "unavailable" ? (
+                      <div className="mb-3.5 flex items-center gap-2 rounded-xl border border-[#fbbf24]/40 bg-[#2a1d0b]/90 px-3.5 py-2.5 text-xs font-medium text-[#fde68a]">
+                        <WifiOff className="h-4 w-4 shrink-0 text-[#fbbf24]" aria-hidden="true" />
+                        <span>{dict.lobby.onlineUnavailable}</span>
+                      </div>
+                    ) : null}
+
+                    {onlineState?.lastError ? (
+                      <div className="mb-3.5 rounded-xl border border-[#dc4a24]/55 bg-[#2b110c]/95 px-3.5 py-2 text-xs text-[#fecaca]">
+                        {onlineState.lastError.message}
+                      </div>
+                    ) : null}
+
+                    <div className="grid gap-3 lg:grid-cols-12 lg:items-end">
+                      {/* Nickname */}
+                      <div className="lg:col-span-3">
+                        <label
+                          htmlFor="online-nickname-input"
+                          className="block text-xs font-semibold tracking-wide text-[#cbbda3] uppercase"
+                        >
+                          {dict.lobby.nicknameLabel}
+                        </label>
+                        <input
+                          id="online-nickname-input"
+                          type="text"
+                          maxLength={18}
+                          value={nicknameDraft}
+                          onChange={(e) => setNicknameDraft(e.target.value)}
+                          placeholder={dict.table.you}
+                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-[rgba(212,168,87,0.24)] bg-[#120d0a] px-3 text-sm font-medium text-[#f6f0e2] placeholder:text-[#7c6e59]"
+                        />
+                      </div>
+
+                      {/* Primary Host Private Table CTA */}
+                      <div className="lg:col-span-4">
+                        <button
+                          type="button"
+                          onClick={handleHostOnline}
+                          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#a94712] px-4 py-2.5 text-sm font-bold text-[#fffbf4] shadow-lg transition-colors hover:bg-[#bd5217]"
+                        >
+                          <Users className="h-4 w-4" aria-hidden="true" />
+                          <span>{dict.lobby.hostRoomCta}</span>
+                        </button>
+                      </div>
+
+                      {/* 6-char Join Code + Join button */}
+                      <div className="lg:col-span-5">
+                        <label
+                          htmlFor="online-join-code"
+                          className="block text-xs font-semibold tracking-wide text-[#cbbda3] uppercase"
+                        >
+                          {dict.online.roomCode}
+                        </label>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <input
+                            id="online-join-code"
+                            type="text"
+                            maxLength={8}
+                            value={joinCode}
+                            onChange={(e) =>
+                              setJoinCode(
+                                e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""),
+                              )
+                            }
+                            placeholder={dict.lobby.joinCodePlaceholder}
+                            className="font-mono-tabular min-h-[44px] w-full rounded-xl border border-[rgba(212,168,87,0.24)] bg-[#120d0a] px-3 text-sm font-bold tracking-[0.18em] text-[#f6f0e2] uppercase placeholder:text-[#7c6e59]"
+                          />
+                          <button
+                            type="button"
+                            disabled={joinCode.trim().length < 4}
+                            onClick={() => handleJoinOnline()}
+                            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#e2bd72]/60 bg-[#2a1e13] px-4 text-xs font-bold text-[#f6f0e2] transition-colors hover:bg-[#382717] disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <LogIn className="h-3.5 w-3.5 text-[#e2bd72]" aria-hidden="true" />
+                            {dict.lobby.joinRoomCta}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Collapsible Public Tables Drawer */}
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[rgba(212,168,87,0.15)] pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioEngine.play("ui_click");
+                          const next = !showPublicRooms;
+                          setShowPublicRooms(next);
+                          if (next) onRefreshPublicRooms?.();
+                        }}
+                        aria-expanded={showPublicRooms}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[rgba(212,168,87,0.24)] bg-[#1d1510] px-3 text-xs font-semibold text-[#e2bd72] transition-colors hover:border-[#d4a857]/60"
+                      >
+                        <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                        {dict.lobby.publicTables}
+                        {onlineState && onlineState.publicRooms.length > 0 ? (
+                          <span className="rounded-full bg-[#2e2115] px-1.5 font-mono-tabular text-[10px]">
+                            {onlineState.publicRooms.length}
+                          </span>
+                        ) : null}
+                        {showPublicRooms ? (
+                          <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+
+                      {showPublicRooms ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audioEngine.play("ui_click");
+                            onRefreshPublicRooms?.();
+                          }}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[rgba(212,168,87,0.2)] bg-[#19120d] px-2.5 text-xs text-[#cbbda3] hover:text-[#f6f0e2]"
+                        >
+                          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                          {dict.lobby.refreshRooms}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {showPublicRooms ? (
+                      <div className="mt-3 space-y-2">
+                        {!onlineState || onlineState.publicRooms.length === 0 ? (
+                          <p className="rounded-xl border border-[rgba(212,168,87,0.14)] bg-[#120d0a] px-4 py-3 text-center text-xs text-[#cbbda3]">
+                            {dict.lobby.noPublicTables}
+                          </p>
+                        ) : (
+                          onlineState.publicRooms.map((r) => (
+                            <div
+                              key={r.code}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[rgba(212,168,87,0.2)] bg-[#120d0a] px-3.5 py-2.5 text-xs"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono-tabular font-bold tracking-wider text-[#e2bd72]">
+                                  {r.code}
+                                </span>
+                                <span className="font-semibold text-[#f6f0e2]">
+                                  {r.host_name}
+                                </span>
+                                <span className="text-[#cbbda3]">
+                                  · {dict.lobby.presets[r.rules.preset].label}
+                                </span>
+                                {r.rules.strict_mode ? (
+                                  <span className="rounded bg-[#3b1408] px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold text-[#fed7aa]">
+                                    {dict.table.strictBadge}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="flex items-center gap-2.5">
+                                <span className="font-mono-tabular text-[#cbbda3]">
+                                  {r.human_count}/{r.max_seats}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleJoinOnline(r.code)}
+                                  className="min-h-[32px] rounded-lg bg-[#a94712] px-3 font-bold text-[#fffbf4] hover:bg-[#bd5217]"
+                                >
+                                  {dict.lobby.joinRoomCta}
+                                </button>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <>
                 <div className="grid gap-4 lg:grid-cols-12 lg:items-end">
                   {/* Players (2P–6P) */}
                   <fieldset className="border-0 p-0 lg:col-span-3">
@@ -546,6 +844,8 @@ export function LobbyView({ onStartMatch }: LobbyViewProps) {
                     </div>
                   </div>
                 ) : null}
+                  </>
+                )}
               </section>
             </div>
           </div>

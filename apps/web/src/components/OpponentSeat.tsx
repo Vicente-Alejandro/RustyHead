@@ -6,6 +6,7 @@ import { PlayingCard } from "@/components/PlayingCard";
 import { DICTIONARIES, type Locale } from "@/lib/i18n";
 import { type CardBackId } from "@/lib/progression";
 import { BOT_ROSTER, type PlayerView } from "@/types/game";
+import { type SeatPresence } from "@/types/online";
 
 export interface FaultReaction {
   text: string;
@@ -17,8 +18,18 @@ interface OpponentSeatProps {
   isActiveTurn: boolean;
   isVictimPulse: boolean;
   faultReaction?: FaultReaction | null;
+  presence?: SeatPresence;
+  showSwapReady?: boolean;
   backId: CardBackId;
   locale: Locale;
+}
+
+function humanInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+  }
+  return name.trim().slice(0, 2).toUpperCase() || "PL";
 }
 
 /**
@@ -32,6 +43,8 @@ export const OpponentSeat = React.memo(function OpponentSeat({
   isActiveTurn,
   isVictimPulse,
   faultReaction,
+  presence,
+  showSwapReady,
   backId,
   locale,
 }: OpponentSeatProps) {
@@ -43,17 +56,31 @@ export const OpponentSeat = React.memo(function OpponentSeat({
 
   const statusText = faultReaction
     ? faultReaction.text
-    : escaped
-      ? `#${player.finish_rank} ${dict.table.zoneEscaped}`
-      : isActiveTurn
-        ? isBlindPhase
-          ? `${dict.table.zoneFaceDown} · ${dict.table.botThinking}`
-          : dict.table.botThinking
-        : isBlindPhase
-          ? `${dict.table.zoneFaceDown} (${player.face_down_count})`
-          : isFaceUpPhase
-            ? `${dict.table.zoneFaceUp} (${player.face_up.length})`
-            : dict.table.zoneHand;
+    : showSwapReady
+      ? player.swap_ready
+        ? dict.online.readyLabel
+        : dict.online.notReadyLabel
+      : presence === "reconnecting"
+        ? locale === "es"
+          ? "Reconectando..."
+          : "Reconnecting..."
+        : presence === "bot_takeover"
+          ? dict.online.botTakeoverBadge
+          : escaped
+            ? `#${player.finish_rank} ${dict.table.zoneEscaped}`
+            : isActiveTurn
+              ? isBlindPhase
+                ? `${dict.table.zoneFaceDown} · ${dict.table.botThinking}`
+                : dict.table.botThinking
+              : isBlindPhase
+                ? `${dict.table.zoneFaceDown} (${player.face_down_count})`
+                : isFaceUpPhase
+                  ? `${dict.table.zoneFaceUp} (${player.face_up.length})`
+                  : dict.table.zoneHand;
+
+  const avatarGlyph = player.is_human
+    ? humanInitials(player.name)
+    : (botMeta?.monogram ?? "AI");
 
   const nameplateToneClass = faultReaction
     ? faultReaction.tone === "ember"
@@ -107,12 +134,24 @@ export const OpponentSeat = React.memo(function OpponentSeat({
             {escaped ? (
               <Crown className="h-3 w-3" aria-hidden="true" />
             ) : (
-              <span>{botMeta?.monogram ?? "AI"}</span>
+              <span>{avatarGlyph}</span>
             )}
           </div>
           <div className="min-w-0 leading-tight">
-            <p className="truncate text-[11px] font-semibold text-[#f4efe4]">
-              {player.name}
+            <p className="flex items-center gap-1 truncate text-[11px] font-semibold text-[#f4efe4]">
+              {player.is_human && presence ? (
+                <span
+                  aria-hidden="true"
+                  className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                    presence === "connected"
+                      ? "bg-[#4ade80]"
+                      : presence === "reconnecting"
+                        ? "bg-[#fbbf24]"
+                        : "bg-[#fb923c]"
+                  }`}
+                />
+              ) : null}
+              <span className="truncate">{player.name}</span>
             </p>
             <p className={`truncate text-[10px] font-medium ${subtitleToneClass}`}>
               {statusText}

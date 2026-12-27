@@ -24,6 +24,10 @@ interface MatchResultsModalProps {
   locale: Locale;
   onRematch: () => void;
   onBackToLobby: () => void;
+  rematchLabel?: string;
+  rematchDisabled?: boolean;
+  backLabel?: string;
+  onReturnToRoom?: () => void;
 }
 
 export function MatchResultsModal({
@@ -32,6 +36,10 @@ export function MatchResultsModal({
   locale,
   onRematch,
   onBackToLobby,
+  rematchLabel,
+  rematchDisabled,
+  backLabel,
+  onReturnToRoom,
 }: MatchResultsModalProps) {
   const dict = DICTIONARIES[locale];
   const levelInfo = computeLevelInfo(settlement.updatedProfile.xp);
@@ -145,12 +153,13 @@ export function MatchResultsModal({
             {snapshot.finish_order.map((pid, idx) => {
               const p = snapshot.players.find((pl) => pl.id === pid);
               if (!p) return null;
+              const isSelf = pid === snapshot.human_player_id;
               const isLast = pid === snapshot.loser_player_id;
               return (
                 <li
                   key={pid}
                   className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
-                    p.is_human
+                    isSelf
                       ? "border-[#d4a857]/55 bg-[#2a1f16]"
                       : "border-[rgba(212,168,87,0.14)] bg-[#140f0c]"
                   }`}
@@ -161,7 +170,7 @@ export function MatchResultsModal({
                     </span>
                     <span className="font-medium text-[#f4efe4]">
                       {p.name}
-                      {p.is_human ? ` (${dict.table.you})` : ""}
+                      {isSelf ? ` (${dict.table.you})` : ""}
                     </span>
                   </div>
                   {idx === 0 ? (
@@ -268,23 +277,34 @@ export function MatchResultsModal({
               className="flex items-center gap-1.5 rounded-lg border border-[rgba(212,168,87,0.3)] bg-[#221a14] px-3.5 py-2 text-sm font-medium text-[#f4efe4] transition-colors hover:border-[#d4a857]/60"
             >
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-              {dict.table.backToLobby}
+              {backLabel ?? dict.table.backToLobby}
             </button>
-            <Link
-              href="/customize"
-              className="rounded-lg border border-[rgba(212,168,87,0.22)] bg-[#19130f] px-3 py-2 text-sm font-medium text-[#cbbda3] transition-colors hover:text-[#f4efe4]"
-            >
-              {dict.nav.customize}
-            </Link>
+            {onReturnToRoom ? (
+              <button
+                type="button"
+                onClick={onReturnToRoom}
+                className="rounded-lg border border-[rgba(212,168,87,0.28)] bg-[#19130f] px-3 py-2 text-sm font-medium text-[#e2bd72] transition-colors hover:border-[#d4a857]"
+              >
+                {dict.online.returnToRoom}
+              </button>
+            ) : (
+              <Link
+                href="/customize"
+                className="rounded-lg border border-[rgba(212,168,87,0.22)] bg-[#19130f] px-3 py-2 text-sm font-medium text-[#cbbda3] transition-colors hover:text-[#f4efe4]"
+              >
+                {dict.nav.customize}
+              </Link>
+            )}
           </div>
 
           <button
             type="button"
+            disabled={rematchDisabled}
             onClick={onRematch}
-            className="flex min-h-[42px] items-center gap-2 rounded-lg bg-[#a94712] px-5 py-2.5 text-sm font-semibold text-[#fffbf4] shadow-md transition-colors hover:bg-[#bd5217]"
+            className="flex min-h-[42px] items-center gap-2 rounded-lg bg-[#a94712] px-5 py-2.5 text-sm font-semibold text-[#fffbf4] shadow-md transition-colors hover:bg-[#bd5217] disabled:cursor-not-allowed disabled:bg-[#3a2a1e] disabled:text-[#a9987d]"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
-            {dict.table.rematch}
+            {rematchLabel ?? dict.table.rematch}
           </button>
         </div>
       </div>

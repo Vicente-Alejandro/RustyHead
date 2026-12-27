@@ -13,6 +13,7 @@ import {
   RotateCw,
   ShieldAlert,
   Sparkles,
+  Wifi,
   X,
   Zap,
 } from "lucide-react";
@@ -28,6 +29,10 @@ import {
 import { audioEngine } from "@/lib/audio";
 import { formatLatestEventFeed, resolveEventAudio } from "@/lib/event-format";
 import { DICTIONARIES, POWER_BADGES } from "@/lib/i18n";
+import {
+  type OnlineClientState,
+  type OnlineRoomClient,
+} from "@/lib/online-client";
 import { FELT_CATALOG, type MatchSettlement } from "@/lib/progression";
 import { RustyHeadSession } from "@/lib/wasm-engine";
 import { type BotTempo, useProfileStore } from "@/store/useProfileStore";
@@ -38,11 +43,19 @@ import {
   type GameEvent,
   type GameSnapshot,
   type MatchConfig,
+  type PlayerView,
   RANK_DISPLAY,
 } from "@/types/game";
 
+export interface OnlineTableAdapter {
+  client: OnlineRoomClient;
+  state: OnlineClientState;
+  onLeaveRoom: () => void;
+}
+
 interface GameTableProps {
-  config: MatchConfig;
+  config?: MatchConfig;
+  online?: OnlineTableAdapter;
   onBackToLobby: () => void;
   onRematch: () => void;
 }
@@ -243,7 +256,8 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) {
+export function GameTable({ config, online, onBackToLobby, onRematch }: GameTableProps) {
+  const isOnline = Boolean(online);
   const locale = useProfileStore((s) => s.locale);
   const profile = useProfileStore((s) => s.profile);
   const botTempo = useProfileStore((s) => s.botTempo);
@@ -255,6 +269,8 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
 
   const sessionRef = useRef<RustyHeadSession | null>(null);
   const snapshotRef = useRef<GameSnapshot | null>(null);
+  const prevOnlineRevRef = useRef<number>(-1);
+  const prevOnlineSnapRef = useRef<GameSnapshot | null>(null);
   const settledMatchRef = useRef<boolean>(false);
   const prevWasHumanTurnRef = useRef<boolean>(false);
   const burnTimerRef = useRef<number | null>(null);
@@ -281,11 +297,13 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   const calloutElRef = useRef<HTMLDivElement | null>(null);
   const strictIntroElRef = useRef<HTMLDivElement | null>(null);
   const faultDrainRef = useRef<HTMLSpanElement | null>(null);
+  const turnClockRef = useRef<HTMLSpanElement | null>(null);
   const recoilAnimRef = useRef<Animation | null>(null);
   const dirAnimRef = useRef<Animation | null>(null);
   const calloutAnimRef = useRef<Animation | null>(null);
   const strictIntroAnimRef = useRef<Animation | null>(null);
   const faultDrainAnimRef = useRef<Animation | null>(null);
+  const turnClockAnimRef = useRef<Animation | null>(null);
 
   const anchorsRef = useRef<TableAnchorCache>({
     discard: { x: 400, y: 240 },
@@ -495,6 +513,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       (p) => p.id === snapshot.current_player_id,
     );
     const botCountdownPaused =
+      isOnline ||
       showQuickRules ||
       !currentPlayer ||
       currentPlayer.is_human ||
@@ -516,7 +535,46 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       ],
       { duration: delayMs, easing: "linear", fill: "forwards" },
     );
-  }, [snapshot, botTempo, watchFast, showQuickRules]);
+  }, [snapshot, botTempo, watchFast, showQuickRules, isOnline]);
+
+  // Online server-driven turn/swap countdown hairline along the walnut armrest (GPU scaleX only)
+  const onlineDeadlineMs = online?.state.turnDeadlineMs ?? null;
+  useLayoutEffect(() => {
+    const el = turnClockRef.current;
+    turnClockAnimRef.current?.cancel();
+    turnClockAnimRef.current = null;
+    if (!el) return;
+
+    const mySwapPending =
+      snapshot?.phase === "swap_setup" &&
+      snapshot.players.find((p) => p.id === snapshot.human_player_id)?.swap_ready === false;
+    const activeForMe =
+      isOnline &&
+      onlineDeadlineMs !== null &&
+      ((snapshot?.phase === "playing" && snapshot.legal_moves.is_human_turn) || mySwapPending);
+
+    if (!activeForMe) {
+      el.style.opacity = "0";
+      el.style.transform = "scaleX(0)";
+      return;
+    }
+
+    const remainingMs = Math.max(200, onlineDeadlineMs - Date.now());
+    if (prefersReducedMotion() || typeof el.animate !== "function") {
+      el.style.opacity = "0.85";
+      el.style.transform = "scaleX(1)";
+      return;
+    }
+    el.style.opacity = "0.9";
+    el.style.transform = "scaleX(1)";
+    turnClockAnimRef.current = el.animate(
+      [
+        { transform: "scaleX(1)", opacity: 0.9 },
+        { transform: "scaleX(0)", opacity: 0.45 },
+      ],
+      { duration: remainingMs, easing: "linear", fill: "forwards" },
+    );
+  }, [isOnline, onlineDeadlineMs, snapshot]);
 
   useEffect(() => {
     return () => {
@@ -534,6 +592,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       calloutAnimRef.current?.cancel();
       strictIntroAnimRef.current?.cancel();
       faultDrainAnimRef.current?.cancel();
+      turnClockAnimRef.current?.cancel();
     };
   }, []);
 
@@ -884,8 +943,9 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     [botTempo, locale, watchFast, triggerMatRecoil],
   );
 
-  // Initialize match session whenever config changes.
+  // Initialize offline WASM match session whenever config changes (skipped in online mode).
   useEffect(() => {
+    if (isOnline || !config) return;
     let cancelled = false;
     settledMatchRef.current = false;
     prevWasHumanTurnRef.current = false;
@@ -935,7 +995,51 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       sessionRef.current?.dispose();
       sessionRef.current = null;
     };
-  }, [config]);
+  }, [config, isOnline]);
+
+  // Synchronize incoming authoritative server snapshots in online mode.
+  const onlineSnap = online?.state.snapshot ?? null;
+  const onlineRev = online?.state.rev ?? 0;
+  const onlineLastError = online?.state.lastError ?? null;
+
+  useEffect(() => {
+    if (!isOnline || !onlineSnap) return;
+    if (onlineRev === prevOnlineRevRef.current && prevOnlineSnapRef.current !== null) {
+      return;
+    }
+    const prev = prevOnlineSnapRef.current;
+    // Detect fresh rematch start cleanly
+    if (prev && prev.phase === "finished" && onlineSnap.phase !== "finished") {
+      settledMatchRef.current = false;
+      prevWasHumanTurnRef.current = false;
+      strictIntroShownRef.current = false;
+      setSettlement(null);
+      setCallout(null);
+      setFaultReactions({});
+      setShowStrictIntro(false);
+      setFlights([]);
+    }
+    prevOnlineRevRef.current = onlineRev;
+    prevOnlineSnapRef.current = onlineSnap;
+    setSelectedCardIds([]);
+    setSwapHandCardId(null);
+    setSwapFaceUpCardId(null);
+    setErrorMessage(null);
+    setSnapshot(onlineSnap);
+    if (prev) {
+      triggerFeedbackForSnapshot(prev, onlineSnap);
+    } else {
+      audioEngine.setIntensity("normal", { strict: onlineSnap.rules.strict_mode });
+    }
+  }, [isOnline, onlineSnap, onlineRev, triggerFeedbackForSnapshot]);
+
+  useEffect(() => {
+    if (!isOnline || !onlineLastError) return;
+    if (onlineLastError.code === "stale_action") {
+      return;
+    }
+    setErrorMessage(onlineLastError.message);
+  }, [isOnline, onlineLastError]);
 
   // Switch between match groove & endgame intensity automatically.
   useEffect(() => {
@@ -950,6 +1054,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     if (
       snapshot.rules.strict_mode &&
       snapshot.phase === "playing" &&
+      snapshot.stats.total_turns === 0 &&
       !strictIntroShownRef.current
     ) {
       strictIntroShownRef.current = true;
@@ -982,8 +1087,6 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
 
   const dispatchAction = useCallback(
     (action: GameAction) => {
-      const session = sessionRef.current;
-      if (!session) return;
       if (action.type !== "swap_card" && action.type !== "confirm_setup") {
         if (strictIntroTimerRef.current !== null) {
           window.clearTimeout(strictIntroTimerRef.current);
@@ -992,6 +1095,16 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
         strictIntroAnimRef.current?.cancel();
         setShowStrictIntro(false);
       }
+      if (online) {
+        setSelectedCardIds([]);
+        setSwapHandCardId(null);
+        setSwapFaceUpCardId(null);
+        setErrorMessage(null);
+        online.client.sendGameAction(action, online.state.rev);
+        return;
+      }
+      const session = sessionRef.current;
+      if (!session) return;
       try {
         const prev = snapshotRef.current;
         const next = session.applyAction(action);
@@ -1005,7 +1118,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
         setErrorMessage(err instanceof Error ? err.message : "Invalid action.");
       }
     },
-    [triggerFeedbackForSnapshot],
+    [online, triggerFeedbackForSnapshot],
   );
 
   const handleInstantFinish = useCallback(() => {
@@ -1024,8 +1137,9 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     }
   }, [triggerFeedbackForSnapshot]);
 
-  // Automated bot turn scheduler.
+  // Automated bot turn scheduler (offline WASM only — server paces bots authoritatively online).
   useEffect(() => {
+    if (isOnline) return;
     if (!snapshot || snapshot.phase !== "playing" || showQuickRules) return;
     const currentPlayer = snapshot.players.find(
       (p) => p.id === snapshot.current_player_id,
@@ -1049,17 +1163,29 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [snapshot, botTempo, watchFast, showQuickRules, botErrorTick, triggerFeedbackForSnapshot]);
+  }, [isOnline, snapshot, botTempo, watchFast, showQuickRules, botErrorTick, triggerFeedbackForSnapshot]);
 
-  const humanPlayer = useMemo(
-    () => snapshot?.players.find((p) => p.is_human) ?? null,
-    [snapshot],
-  );
+  const humanPlayer = useMemo(() => {
+    if (!snapshot) return null;
+    if (snapshot.human_player_id !== null) {
+      return snapshot.players.find((p) => p.id === snapshot.human_player_id) ?? null;
+    }
+    return snapshot.players.find((p) => p.is_human) ?? null;
+  }, [snapshot]);
 
-  const opponents = useMemo(
-    () => snapshot?.players.filter((p) => !p.is_human) ?? [],
-    [snapshot],
-  );
+  const opponents = useMemo(() => {
+    if (!snapshot) return [];
+    const n = snapshot.players.length;
+    const selfIdx = snapshot.players.findIndex((p) => p.id === snapshot.human_player_id);
+    if (selfIdx === -1) {
+      return snapshot.players.filter((p) => !p.is_human);
+    }
+    const ordered: PlayerView[] = [];
+    for (let step = 1; step < n; step++) {
+      ordered.push(snapshot.players[(selfIdx + step) % n]!);
+    }
+    return ordered;
+  }, [snapshot]);
 
   const playableSet = useMemo(
     () => new Set(snapshot?.legal_moves.playable_card_ids ?? []),
@@ -1078,6 +1204,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       if (!snapshot || !humanPlayer) return;
 
       if (snapshot.phase === "swap_setup") {
+        if (humanPlayer.swap_ready) return;
         if (zone === "hand") {
           if (swapFaceUpCardId !== null) {
             dispatchAction({
@@ -1211,7 +1338,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
 
       if (e.key === "Enter" && !isOnInteractiveControl) {
         if (snapshot.phase === "swap_setup") {
-          if (swapHandCardId !== null || swapFaceUpCardId !== null) return;
+          if (humanPlayer.swap_ready || swapHandCardId !== null || swapFaceUpCardId !== null) return;
           e.preventDefault();
           audioEngine.play("ui_click");
           dispatchAction({ type: "confirm_setup", player_id: humanPlayer.id });
@@ -1290,7 +1417,11 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   if (!snapshot || !humanPlayer) {
     return (
       <div
-        data-strict={config.rules.strict_mode ? "true" : undefined}
+        data-strict={
+          (config?.rules.strict_mode || online?.state.room?.rules.strict_mode)
+            ? "true"
+            : undefined
+        }
         className="poker-room-floor flex flex-1 items-center justify-center p-12 text-sm text-[#cbbda3]"
       >
         {locale === "es" ? "Repartiendo cartas..." : "Dealing cards..."}
@@ -1372,12 +1503,13 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
               type="button"
               onClick={() => {
                 audioEngine.play("ui_click");
-                onBackToLobby();
+                if (online) online.onLeaveRoom();
+                else onBackToLobby();
               }}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[rgba(212,168,87,0.28)] bg-[#140e0a]/90 px-3.5 text-xs font-semibold text-[#e6dac3] shadow-sm transition-colors hover:border-[#d4a857]/65 hover:text-white"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              {dict.table.backToLobby}
+              {online ? dict.online.leaveRoom : dict.table.backToLobby}
             </button>
 
             <div
@@ -1389,6 +1521,22 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
             </div>
 
             <div className="order-2 flex items-center gap-1.5 sm:order-3">
+              {online?.state.room ? (
+                <span
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3 font-mono-tabular text-[11px] font-bold tracking-wider ${
+                    online.state.status === "reconnecting"
+                      ? "border-[#fbbf24]/60 bg-[#2e1e09]/92 text-[#fde68a]"
+                      : "border-[#d4a857]/35 bg-[#140e0a]/90 text-[#e2bd72]"
+                  }`}
+                >
+                  <Wifi className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {online.state.status === "reconnecting"
+                      ? dict.online.reconnectingBanner
+                      : online.state.room.code}
+                  </span>
+                </span>
+              ) : null}
               {isStrict ? (
                 <span className="inline-flex min-h-[38px] items-center gap-1 rounded-full border border-[#fb923c]/55 bg-[#2e1107]/92 px-3 font-mono-tabular text-[11px] font-bold tracking-wider text-[#fed7aa]">
                   <Flame className="h-3.5 w-3.5 text-[#fb923c]" aria-hidden="true" />
@@ -1482,6 +1630,10 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                         }
                         isVictimPulse={victimPulseId === bot.id}
                         faultReaction={faultReactions[bot.id] ?? null}
+                        presence={
+                          online?.state.room?.seats.find((s) => s.seat_id === bot.id)?.presence
+                        }
+                        showSwapReady={isOnline && snapshot.phase === "swap_setup"}
                         backId={profile.equippedCardBack}
                         locale={locale}
                       />
@@ -1521,32 +1673,34 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                           {dict.table.escapedBannerSub}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={handleInstantFinish}
-                          className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#d4a857] px-3.5 py-1.5 text-xs font-bold text-[#140e0a] hover:bg-[#e5ba6a]"
-                        >
-                          <Zap className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                          {dict.table.instantFinish}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            audioEngine.play("ui_click");
-                            setFlights([]);
-                            setWatchFast(true);
-                          }}
-                          className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                            watchFast
-                              ? "border-[#86efac] bg-[#1c3d2a] text-[#bbf7d0]"
-                              : "border-[#d4a857]/35 bg-[#19130e] text-[#f4efe4]"
-                          }`}
-                        >
-                          <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
-                          {dict.table.watch4x}
-                        </button>
-                      </div>
+                      {!isOnline ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleInstantFinish}
+                            className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#d4a857] px-3.5 py-1.5 text-xs font-bold text-[#140e0a] hover:bg-[#e5ba6a]"
+                          >
+                            <Zap className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                            {dict.table.instantFinish}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              audioEngine.play("ui_click");
+                              setFlights([]);
+                              setWatchFast(true);
+                            }}
+                            className={`flex min-h-[38px] items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                              watchFast
+                                ? "border-[#86efac] bg-[#1c3d2a] text-[#bbf7d0]"
+                                : "border-[#d4a857]/35 bg-[#19130e] text-[#f4efe4]"
+                            }`}
+                          >
+                            <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+                            {dict.table.watch4x}
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -1564,20 +1718,27 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                           <p className="text-xs text-[#cbbda3]">{dict.table.swapHint}</p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          audioEngine.play("ui_click");
-                          dispatchAction({
-                            type: "confirm_setup",
-                            player_id: humanPlayer.id,
-                          });
-                        }}
-                        className="flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#a94712] px-4 py-2 text-xs font-bold text-[#fffbf4] shadow-md transition-colors hover:bg-[#bd5217]"
-                      >
-                        <Check className="h-4 w-4" aria-hidden="true" />
-                        {dict.table.lockSetup}
-                      </button>
+                      {humanPlayer.swap_ready ? (
+                        <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#4ade80]/45 bg-[#122b1d] px-3.5 py-2 text-xs font-semibold text-[#bbf7d0]">
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                          {dict.online.waitingSwapPeers}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audioEngine.play("ui_click");
+                            dispatchAction({
+                              type: "confirm_setup",
+                              player_id: humanPlayer.id,
+                            });
+                          }}
+                          className="flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#a94712] px-4 py-2 text-xs font-bold text-[#fffbf4] shadow-md transition-colors hover:bg-[#bd5217]"
+                        >
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                          {dict.table.lockSetup}
+                        </button>
+                      )}
                     </div>
                   ) : null}
 
@@ -2035,7 +2196,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
           {/* Low-Profile Walnut & Brass Armrest Action Bar */}
           <section
             aria-label="Turn controls"
-            className={`relative z-20 mx-auto mt-2.5 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 transition-colors sm:px-5 ${
+            className={`relative z-20 mx-auto mt-2.5 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 overflow-hidden rounded-2xl border px-3.5 py-2 transition-colors sm:px-5 ${
               isStrict
                 ? "shadow-[inset_0_1px_0_rgba(232,169,104,0.28),0_14px_32px_rgba(0,0,0,0.75)]"
                 : "shadow-[0_14px_32px_rgba(0,0,0,0.7)]"
@@ -2045,6 +2206,13 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                 : "border-[rgba(212,168,87,0.24)] bg-[#140e0a]/92"
             }`}
           >
+            {/* Online turn/swap countdown brass hairline (GPU scaleX only) */}
+            <span
+              ref={turnClockRef}
+              aria-hidden="true"
+              style={{ opacity: 0, transform: "scaleX(0)" }}
+              className="pointer-events-none absolute top-0 right-0 left-0 h-[2px] origin-left bg-gradient-to-r from-[#d4a857] to-[#fb923c]"
+            />
             <div className="flex items-center gap-2.5">
               <span
                 className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
@@ -2234,8 +2402,36 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
               snapshot={snapshot}
               settlement={settlement}
               locale={locale}
-              onRematch={onRematch}
-              onBackToLobby={onBackToLobby}
+              onRematch={
+                online ? () => online.client.voteRematch() : onRematch
+              }
+              onBackToLobby={
+                online ? online.onLeaveRoom : onBackToLobby
+              }
+              backLabel={online ? dict.online.leaveRoom : undefined}
+              rematchLabel={
+                online?.state.room
+                  ? dict.online.rematchVoteLabel(
+                      online.state.room.rematch_votes,
+                      online.state.room.rematch_needed,
+                    )
+                  : undefined
+              }
+              rematchDisabled={
+                online?.state.room
+                  ? Boolean(
+                      online.state.room.seats.find(
+                        (s) => s.seat_id === online.state.youSeatId,
+                      )?.rematch_voted,
+                    )
+                  : undefined
+              }
+              onReturnToRoom={
+                online?.state.room &&
+                online.state.youSeatId === online.state.room.host_seat_id
+                  ? () => online.client.returnToRoom()
+                  : undefined
+              }
             />
           ) : null}
         </div>
