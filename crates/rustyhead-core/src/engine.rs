@@ -93,6 +93,23 @@ pub struct PlayerState {
     pub swap_ready: bool,
 }
 
+/// Per-seat statistics tracked independently so multiplayer projections remain accurate per viewer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerMatchStats {
+    pub burns: u32,
+    pub four_of_a_kind_burns: u32,
+    pub joker_dumps: u32,
+    pub max_joker_dump_size: u32,
+    pub blind_flips_won: u32,
+    pub blind_flips_failed: u32,
+    pub combos_played: u32,
+    pub pickups: u32,
+    pub faults_called_valid: u32,
+    pub faults_called_false: u32,
+    pub faults_caught: u32,
+    pub bluffs_passed: u32,
+}
+
 /// Per-match statistics tracked cleanly by the engine for XP, achievements, and analytics.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchStats {
@@ -290,6 +307,9 @@ pub struct GameState {
     pub players: Vec<PlayerState>,
     pub finish_order: Vec<usize>,
     pub stats: MatchStats,
+    /// Per-seat statistics projected per viewer in `snapshot_for`.
+    #[serde(default)]
+    pub player_stats: Vec<PlayerMatchStats>,
     pub rng: DeterministicRng,
     pub recent_events: Vec<GameEvent>,
     /// Player who made the most recent play currently resting on `play_pile`.
@@ -441,6 +461,7 @@ impl GameState {
             players,
             finish_order: Vec::new(),
             stats: MatchStats::default(),
+            player_stats: vec![PlayerMatchStats::default(); player_count],
             rng,
             recent_events: vec![GameEvent::MatchStarted {
                 seed: config.seed,
@@ -568,9 +589,12 @@ impl GameState {
         (mode, effective_rank)
     }
 
-    /// Clears a live fault when forgiven/covered without being caught, crediting human bluff stats.
+    /// Clears a live fault when forgiven/covered without being caught, crediting bluff stats.
     fn clear_forgiven_fault(&mut self) {
         if let Some(prev_fault) = self.pending_fault.take() {
+            if let Some(ps) = self.player_stats.get_mut(prev_fault.offender_id) {
+                ps.bluffs_passed += 1;
+            }
             if self
                 .players
                 .get(prev_fault.offender_id)
@@ -782,8 +806,13 @@ impl GameState {
                     source.retain(|c| !card_ids.contains(&c.id));
                 }
 
-                if self.players[player_id].is_human && selected_cards.len() >= 2 {
-                    self.stats.human_combos_played += 1;
+                if selected_cards.len() >= 2 {
+                    if let Some(ps) = self.player_stats.get_mut(player_id) {
+                        ps.combos_played += 1;
+                    }
+                    if self.players[player_id].is_human {
+                        self.stats.human_combos_played += 1;
+                    }
                 }
 
                 if self.rules.strict_mode && !is_legal {
@@ -812,6 +841,10 @@ impl GameState {
                         self.lower_or_equal_active = false;
                         self.last_play_actor = None;
 
+                        if let Some(ps) = self.player_stats.get_mut(player_id) {
+                            ps.faults_caught += 1;
+                            ps.pickups += 1;
+                        }
                         if player.is_human {
                             self.stats.human_faults_caught += 1;
                             self.stats.human_pickups += 1;
@@ -832,13 +865,17 @@ impl GameState {
                     } else {
                         // Open new fault or transfer liability onto the latest offender ("come el último en equivocarse").
                         if let Some(mut existing) = self.pending_fault.take() {
-                            if existing.offender_id != player_id
-                                && self
+                            if existing.offender_id != player_id {
+                                if let Some(ps) = self.player_stats.get_mut(existing.offender_id) {
+                                    ps.bluffs_passed += 1;
+                                }
+                                if self
                                     .players
                                     .get(existing.offender_id)
                                     .is_some_and(|p| p.is_human)
-                            {
-                                self.stats.human_bluffs_passed += 1;
+                                {
+                                    self.stats.human_bluffs_passed += 1;
+                                }
                             }
                             existing.offender_id = player_id;
                             existing.played_rank = rank;
@@ -889,6 +926,9 @@ impl GameState {
                     if self.rules.strict_mode {
                         self.clear_forgiven_fault();
                     }
+                    if let Some(ps) = self.player_stats.get_mut(player_id) {
+                        ps.blind_flips_won += 1;
+                    }
                     if self.players[player_id].is_human {
                         self.stats.human_blind_flips_won += 1;
                     }
@@ -916,6 +956,10 @@ impl GameState {
                     sort_cards(&mut player.hand);
                     self.lower_or_equal_active = false;
 
+                    if let Some(ps) = self.player_stats.get_mut(player_id) {
+                        ps.blind_flips_failed += 1;
+                        ps.pickups += 1;
+                    }
                     if player.is_human {
                         self.stats.human_blind_flips_failed += 1;
                         self.stats.human_pickups += 1;
@@ -956,6 +1000,9 @@ impl GameState {
                 sort_cards(&mut player.hand);
                 self.lower_or_equal_active = false;
 
+                if let Some(ps) = self.player_stats.get_mut(player_id) {
+                    ps.pickups += 1;
+                }
                 if player.is_human {
                     self.stats.human_pickups += 1;
                 }
@@ -1004,6 +1051,13 @@ impl GameState {
                     offender.hand.append(&mut picked);
                     sort_cards(&mut offender.hand);
 
+                    if let Some(ps) = self.player_stats.get_mut(caller_player_id) {
+                        ps.faults_called_valid += 1;
+                    }
+                    if let Some(ps) = self.player_stats.get_mut(offender_id) {
+                        ps.faults_caught += 1;
+                        ps.pickups += 1;
+                    }
                     if self.players[caller_player_id].is_human {
                         self.stats.human_faults_called_valid += 1;
                     }
@@ -1030,6 +1084,10 @@ impl GameState {
                     caller.hand.append(&mut picked);
                     sort_cards(&mut caller.hand);
 
+                    if let Some(ps) = self.player_stats.get_mut(caller_player_id) {
+                        ps.faults_called_false += 1;
+                        ps.pickups += 1;
+                    }
                     if caller.is_human {
                         self.stats.human_faults_called_false += 1;
                         self.stats.human_pickups += 1;
@@ -1124,6 +1182,11 @@ impl GameState {
                     victim.hand.append(&mut dumped);
                     sort_cards(&mut victim.hand);
 
+                    if let Some(ps) = self.player_stats.get_mut(player_id) {
+                        ps.joker_dumps += 1;
+                        ps.max_joker_dump_size =
+                            ps.max_joker_dump_size.max(existing_pile_count as u32);
+                    }
                     if is_human {
                         self.stats.human_joker_dumps += 1;
                         self.stats.human_max_joker_dump_size = self
@@ -1168,6 +1231,12 @@ impl GameState {
                 self.last_play_actor = None;
                 self.pending_fault = None;
                 self.stats.piles_burned_total += 1;
+                if let Some(ps) = self.player_stats.get_mut(player_id) {
+                    ps.burns += 1;
+                    if reason == BurnReason::FourOfAKind {
+                        ps.four_of_a_kind_burns += 1;
+                    }
+                }
                 if is_human {
                     self.stats.human_burns += 1;
                     if reason == BurnReason::FourOfAKind {
@@ -1307,18 +1376,43 @@ impl GameState {
         self.apply_action(action)
     }
 
-    /// Instantaneously simulates remaining bot turns to completion (used after human escapes!).
+    /// Executes an AI-assisted move for `player_id` (used for bot seats or disconnected/AFK human takeover).
+    pub fn step_bot_for(&mut self, player_id: usize) -> Result<Vec<GameEvent>, EngineError> {
+        if self.phase != GamePhase::Playing {
+            return Err(EngineError::WrongPhase(self.phase));
+        }
+        if player_id >= self.players.len() {
+            return Err(EngineError::UnknownPlayer(player_id));
+        }
+        if self.current_player_id != player_id {
+            return Err(EngineError::NotPlayersTurn(player_id));
+        }
+        let action = choose_bot_action(self, player_id);
+        self.apply_action(action)
+    }
+
+    /// Auto-confirms every seat still unready during `SwapSetup` (e.g., on multiplayer swap timeout).
+    pub fn confirm_all_unready(&mut self) -> Result<Vec<GameEvent>, EngineError> {
+        if self.phase != GamePhase::SwapSetup {
+            return Err(EngineError::WrongPhase(self.phase));
+        }
+        let unready_ids: Vec<usize> = self
+            .players
+            .iter()
+            .filter(|p| !p.swap_ready)
+            .map(|p| p.id)
+            .collect();
+        let mut all_events = Vec::new();
+        for pid in unready_ids {
+            all_events.extend(self.apply_action(GameAction::ConfirmSetup { player_id: pid })?);
+        }
+        Ok(all_events)
+    }
+
+    /// Instantaneously simulates remaining bot turns to completion (used after human escapes offline!).
     pub fn simulate_to_finish(&mut self) -> Result<Vec<GameEvent>, EngineError> {
         if self.phase == GamePhase::SwapSetup {
-            let unready_ids: Vec<usize> = self
-                .players
-                .iter()
-                .filter(|p| !p.swap_ready)
-                .map(|p| p.id)
-                .collect();
-            for pid in unready_ids {
-                self.apply_action(GameAction::ConfirmSetup { player_id: pid })?;
-            }
+            self.confirm_all_unready()?;
         }
 
         let mut all_events = Vec::new();
@@ -1341,12 +1435,32 @@ impl GameState {
         Ok(self.recent_events.clone())
     }
 
-    /// Produces a fog-of-war-safe public snapshot ready for JSON/WASM transport.
+    /// Produces a fog-of-war-safe public snapshot for offline single-human mode.
     pub fn snapshot(&self, mask_opponents: bool) -> GameSnapshot {
-        let human_id = self.human_player_id();
-        let human_escaped = human_id
-            .map(|id| self.players[id].finish_rank.is_some())
-            .unwrap_or(false);
+        self.snapshot_for(self.human_player_id(), mask_opponents, false)
+    }
+
+    /// Produces a strictly viewer-scoped fog-of-war snapshot safe for authoritative multiplayer fanout.
+    ///
+    /// When `mask_opponents` is true and the match is not finished:
+    /// - Only `viewer_id`'s hand is populated; every other seat (including other humans) receives an empty hand.
+    /// - Opponent `SwapPerformed` events are omitted from `last_events`.
+    /// - `human_bluffs_passed` is scrubbed to `0` until `Finished` so `PendingFault` history never leaks.
+    ///
+    /// When `mask_seed` is true and the match is not finished:
+    /// - `seed` is zeroed in both `GameSnapshot` and `GameEvent::MatchStarted` to prevent RNG deck reconstruction.
+    pub fn snapshot_for(
+        &self,
+        viewer_id: Option<usize>,
+        mask_opponents: bool,
+        mask_seed: bool,
+    ) -> GameSnapshot {
+        let is_live_masked = mask_opponents && self.phase != GamePhase::Finished;
+        let hide_seed = mask_seed && self.phase != GamePhase::Finished;
+
+        let human_escaped = viewer_id
+            .and_then(|id| self.players.get(id))
+            .is_some_and(|p| p.finish_rank.is_some());
 
         let effective_rank = self.effective_top_rank();
         let mode = if effective_rank.is_none() {
@@ -1380,7 +1494,7 @@ impl GameState {
                     p.face_down[2].is_some(),
                 ];
                 let face_down_count = face_down_slots.iter().filter(|&&b| b).count();
-                let show_hand = p.is_human || !mask_opponents || self.phase == GamePhase::Finished;
+                let show_hand = viewer_id == Some(p.id) || !is_live_masked;
                 PlayerView {
                     id: p.id,
                     name: p.name.clone(),
@@ -1403,20 +1517,67 @@ impl GameState {
             })
             .collect();
 
-        let legal_moves = self.compute_human_legal_moves(human_id);
+        let legal_moves = self.compute_human_legal_moves(viewer_id);
         let loser_player_id = if self.phase == GamePhase::Finished {
             self.finish_order.last().copied()
         } else {
             None
         };
 
+        let projected_stats = if let Some(ps) = viewer_id.and_then(|id| self.player_stats.get(id)) {
+            MatchStats {
+                total_turns: self.stats.total_turns,
+                piles_burned_total: self.stats.piles_burned_total,
+                human_burns: ps.burns,
+                human_four_of_a_kind_burns: ps.four_of_a_kind_burns,
+                human_joker_dumps: ps.joker_dumps,
+                human_max_joker_dump_size: ps.max_joker_dump_size,
+                human_blind_flips_won: ps.blind_flips_won,
+                human_blind_flips_failed: ps.blind_flips_failed,
+                human_combos_played: ps.combos_played,
+                human_pickups: ps.pickups,
+                human_faults_called_valid: ps.faults_called_valid,
+                human_faults_called_false: ps.faults_called_false,
+                human_faults_caught: ps.faults_caught,
+                human_bluffs_passed: if is_live_masked { 0 } else { ps.bluffs_passed },
+            }
+        } else {
+            let mut s = self.stats.clone();
+            if is_live_masked {
+                s.human_bluffs_passed = 0;
+            }
+            s
+        };
+
+        let last_events: Vec<GameEvent> = self
+            .recent_events
+            .iter()
+            .filter_map(|ev| match ev {
+                GameEvent::MatchStarted {
+                    seed,
+                    player_count,
+                    deck_count,
+                } => Some(GameEvent::MatchStarted {
+                    seed: if hide_seed { 0 } else { *seed },
+                    player_count: *player_count,
+                    deck_count: *deck_count,
+                }),
+                GameEvent::SwapPerformed { player_id, .. }
+                    if is_live_masked && viewer_id != Some(*player_id) =>
+                {
+                    None
+                }
+                other => Some(other.clone()),
+            })
+            .collect();
+
         GameSnapshot {
-            seed: self.seed,
+            seed: if hide_seed { 0 } else { self.seed },
             rules: self.rules.clone(),
             phase: self.phase,
             direction: self.direction,
             current_player_id: self.current_player_id,
-            human_player_id: human_id,
+            human_player_id: viewer_id,
             human_escaped,
             pile_constraint,
             play_pile_preview,
@@ -1424,8 +1585,8 @@ impl GameState {
             finish_order: self.finish_order.clone(),
             loser_player_id,
             legal_moves,
-            stats: self.stats.clone(),
-            last_events: self.recent_events.clone(),
+            stats: projected_stats,
+            last_events,
         }
     }
 

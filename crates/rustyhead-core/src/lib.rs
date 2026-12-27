@@ -11,7 +11,7 @@ pub use card::{Card, Rank, Suit};
 pub use engine::{
     ActiveZone, BurnReason, ConstraintMode, EngineError, GameAction, GameEvent, GamePhase,
     GameSnapshot, GameState, LegalMovesSummary, MatchConfig, MatchStats, PileConstraint,
-    PlayerView, SeatConfig, TurnDirection,
+    PlayerMatchStats, PlayerView, SeatConfig, TurnDirection,
 };
 pub use rules::{CardPower, HouseRules, RulePreset};
 
@@ -614,5 +614,116 @@ mod tests {
             }
         }
         assert_eq!(total_matches, 300);
+    }
+
+    #[test]
+    fn multiplayer_snapshot_for_enforces_fog_of_war_masks_seed_and_isolates_player_stats() {
+        let mut rules = HouseRules::from_preset(RulePreset::ChileanClassic);
+        rules.strict_mode = true;
+        let cfg = MatchConfig {
+            seed: 99_991,
+            rules,
+            seats: vec![
+                SeatConfig {
+                    name: "Alice".to_string(),
+                    is_human: true,
+                    bot_profile: None,
+                },
+                SeatConfig {
+                    name: "Bob".to_string(),
+                    is_human: true,
+                    bot_profile: None,
+                },
+            ],
+        };
+        let mut state = GameState::new(cfg).unwrap();
+
+        // Both human viewers see ONLY their own hand and zeroed seed during live play.
+        let s0 = state.snapshot_for(Some(0), true, true);
+        let s1 = state.snapshot_for(Some(1), true, true);
+        assert_eq!(s0.seed, 0);
+        assert_eq!(s1.seed, 0);
+        assert!(matches!(
+            s0.last_events.first(),
+            Some(GameEvent::MatchStarted { seed: 0, .. })
+        ));
+        assert_eq!(s0.players[0].hand.len(), 3);
+        assert!(s0.players[1].hand.is_empty());
+        assert_eq!(s0.players[1].hand_count, 3);
+        assert!(s1.players[0].hand.is_empty());
+        assert_eq!(s1.players[1].hand.len(), 3);
+
+        // Alice swaps -> Bob's snapshot omits Alice's SwapPerformed event!
+        let h_id = state.players[0].hand[0].id;
+        let fu_id = state.players[0].face_up[0].id;
+        state
+            .apply_action(GameAction::SwapCard {
+                player_id: 0,
+                hand_card_id: h_id,
+                face_up_card_id: fu_id,
+            })
+            .unwrap();
+        assert!(state
+            .snapshot_for(Some(0), true, true)
+            .last_events
+            .iter()
+            .any(|e| matches!(e, GameEvent::SwapPerformed { player_id: 0, .. })));
+        assert!(!state
+            .snapshot_for(Some(1), true, true)
+            .last_events
+            .iter()
+            .any(|e| matches!(e, GameEvent::SwapPerformed { .. })));
+
+        // confirm_all_unready transitions both seats into Playing.
+        state.confirm_all_unready().unwrap();
+        assert_eq!(state.phase, GamePhase::Playing);
+
+        // Alice bluffs an illegal 4 on King, Bob covers legally with Ace -> Alice's bluff is masked live!
+        state.current_player_id = 0;
+        state.draw_pile.clear();
+        state.play_pile = vec![Card::standard(880, Rank::King, Suit::Hearts, 0)];
+        state.players[0].hand = vec![
+            Card::standard(881, Rank::Four, Suit::Clubs, 0),
+            Card::standard(882, Rank::Ten, Suit::Spades, 0),
+        ];
+        state.players[1].hand = vec![
+            Card::standard(883, Rank::Ace, Suit::Spades, 0),
+            Card::standard(884, Rank::Seven, Suit::Diamonds, 0),
+        ];
+        state
+            .apply_action(GameAction::PlayCards {
+                player_id: 0,
+                card_ids: vec![881],
+            })
+            .unwrap();
+        state
+            .apply_action(GameAction::PlayCards {
+                player_id: 1,
+                card_ids: vec![883],
+            })
+            .unwrap();
+        assert_eq!(state.player_stats[0].bluffs_passed, 1);
+        assert_eq!(state.player_stats[1].bluffs_passed, 0);
+        // Masked while live (zero PendingFault timing/stat oracle!)
+        assert_eq!(
+            state
+                .snapshot_for(Some(0), true, true)
+                .stats
+                .human_bluffs_passed,
+            0
+        );
+
+        // step_bot_for can step a disconnected human seat without mutating is_human.
+        let acting = state.current_player_id;
+        state.step_bot_for(acting).unwrap();
+        assert!(state.players[acting].is_human);
+
+        // Once finished, seed and per-player bluffs are revealed accurately per viewer.
+        state.phase = GamePhase::Finished;
+        let f0 = state.snapshot_for(Some(0), true, true);
+        let f1 = state.snapshot_for(Some(1), true, true);
+        assert_eq!(f0.seed, 99_991);
+        assert_eq!(f0.stats.human_bluffs_passed, 1);
+        assert_eq!(f1.stats.human_bluffs_passed, 0);
     }
 }
