@@ -140,3 +140,61 @@ test("renders poker-club Lobby, real CC0 WebP cards, clean 6P table with zero da
   expect(failedRequests).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
+
+test("supports Competitive Strict Mode with zero table aids, playable illegal cards, versioned WASM, and diegetic Strict atmosphere", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  const wasmUrls: string[] = [];
+  page.on("pageerror", (err) => consoleErrors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("response", (res) => {
+    if (res.url().includes("/wasm/")) {
+      wasmUrls.push(res.url());
+    }
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+
+  // Enable Strict Mode in the Dealer's Rail
+  await page.getByRole("button", { name: "Strict" }).click();
+  await expect(page.getByText("+25% XP · Chips")).toBeVisible();
+  await page.screenshot({
+    path: path.join(SCREENSHOT_DIR, "07-lobby-strict-1440x900.png"),
+  });
+
+  // Switch to Turbo for snappy E2E turn progression and deal Strict table
+  await page.getByRole("button", { name: /Table Options/ }).click();
+  await page.getByRole("button", { name: "Turbo" }).click();
+  await page.getByRole("button", { name: /Deal Strict · 3P/ }).click();
+
+  await expect(page.getByText("STRICT", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.poker-room-floor[data-strict="true"]')).toBeVisible();
+  await expect(page.getByText("STRICT TABLE · CALL FAULT")).toBeVisible();
+  // Call Fault stud stays hidden during Pre-Match Swap
+  await expect(page.getByRole("button", { name: /Call Fault!/i })).toHaveCount(0);
+
+  await page.getByRole("button", { name: /Lock & Deal/ }).click();
+
+  // Wait for Your Turn in Strict Mode
+  await expect(page.getByText("Your Turn")).toBeVisible({ timeout: 20_000 });
+
+  // Zero constraint hint spoilers: pure Pile count only, Call Fault stud present, all 3 hand cards playable
+  await expect(page.getByRole("button", { name: /Call Fault!/i })).toBeVisible();
+  await expect(page.getByText(/No legal play/i)).toHaveCount(0);
+  await expect(page.locator('button[data-playable="true"]')).toHaveCount(3);
+  expect(wasmUrls.some((u) => u.includes("rustyhead_wasm_bg.wasm?v=0.2.0-strict"))).toBe(true);
+
+  await page.screenshot({
+    path: path.join(SCREENSHOT_DIR, "08-table-strict-1440x900.png"),
+  });
+
+  // Play the first hand card (legal or illegal — engine MUST accept it in Strict Mode!)
+  await page.locator('button[data-playable="true"]').first().click();
+  await page.getByRole("button", { name: /^Play$|^Slam/ }).click();
+
+  expect(consoleErrors).toEqual([]);
+});

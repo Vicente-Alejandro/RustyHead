@@ -81,6 +81,7 @@ function makeFinishedSnapshot(overrides?: Partial<GameSnapshot>): GameSnapshot {
       playable_face_down_slots: [],
       can_pick_up_pile: false,
       must_pick_up: false,
+      can_call_fault: false,
     },
     stats: {
       total_turns: 42,
@@ -93,6 +94,10 @@ function makeFinishedSnapshot(overrides?: Partial<GameSnapshot>): GameSnapshot {
       human_blind_flips_failed: 0,
       human_combos_played: 3,
       human_pickups: 0,
+      human_faults_called_valid: 0,
+      human_faults_called_false: 0,
+      human_faults_caught: 0,
+      human_bluffs_passed: 0,
     },
     last_events: [],
     ...overrides,
@@ -141,5 +146,25 @@ describe("progression system", () => {
     expect(settlement.updatedProfile.currentStreak).toBe(0);
     expect(settlement.updatedProfile.bestStreak).toBe(4);
     expect(settlement.updatedProfile.carecacaLosses).toBe(1);
+  });
+
+  it("applies +25% strict mode rewards and unlocks Hawk Eye and Poker Face badges", () => {
+    const base = createDefaultProfile();
+    const normal = settleCompletedMatch(base, makeFinishedSnapshot());
+    const strictSnap = makeFinishedSnapshot({
+      rules: { ...buildPresetRules("chilean_classic"), strict_mode: true },
+      stats: {
+        ...makeFinishedSnapshot().stats,
+        human_faults_called_valid: 1,
+        human_bluffs_passed: 1,
+      },
+    });
+    const strict = settleCompletedMatch(base, strictSnap);
+    const unlockedIds = strict.newlyUnlockedAchievements.map((a) => a.id);
+
+    expect(unlockedIds).toContain("hawk_eye");
+    expect(unlockedIds).toContain("poker_face");
+    expect(strict.xpGained).toBeGreaterThan(normal.xpGained);
+    expect(strict.chipsGained).toBeGreaterThan(normal.chipsGained);
   });
 });
