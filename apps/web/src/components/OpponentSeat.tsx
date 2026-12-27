@@ -7,10 +7,16 @@ import { DICTIONARIES, type Locale } from "@/lib/i18n";
 import { type CardBackId } from "@/lib/progression";
 import { BOT_ROSTER, type PlayerView } from "@/types/game";
 
+export interface FaultReaction {
+  text: string;
+  tone: "ember" | "gold" | "emerald";
+}
+
 interface OpponentSeatProps {
   player: PlayerView;
   isActiveTurn: boolean;
   isVictimPulse: boolean;
+  faultReaction?: FaultReaction | null;
   backId: CardBackId;
   locale: Locale;
 }
@@ -25,6 +31,7 @@ export const OpponentSeat = React.memo(function OpponentSeat({
   player,
   isActiveTurn,
   isVictimPulse,
+  faultReaction,
   backId,
   locale,
 }: OpponentSeatProps) {
@@ -34,17 +41,47 @@ export const OpponentSeat = React.memo(function OpponentSeat({
   const isBlindPhase = player.active_zone === "face_down";
   const isFaceUpPhase = player.active_zone === "face_up";
 
-  const statusText = escaped
-    ? `#${player.finish_rank} ${dict.table.zoneEscaped}`
-    : isActiveTurn
-      ? isBlindPhase
-        ? `${dict.table.zoneFaceDown} · ${dict.table.botThinking}`
-        : dict.table.botThinking
-      : isBlindPhase
-        ? `${dict.table.zoneFaceDown} (${player.face_down_count})`
-        : isFaceUpPhase
-          ? `${dict.table.zoneFaceUp} (${player.face_up.length})`
-          : dict.table.zoneHand;
+  const statusText = faultReaction
+    ? faultReaction.text
+    : escaped
+      ? `#${player.finish_rank} ${dict.table.zoneEscaped}`
+      : isActiveTurn
+        ? isBlindPhase
+          ? `${dict.table.zoneFaceDown} · ${dict.table.botThinking}`
+          : dict.table.botThinking
+        : isBlindPhase
+          ? `${dict.table.zoneFaceDown} (${player.face_down_count})`
+          : isFaceUpPhase
+            ? `${dict.table.zoneFaceUp} (${player.face_up.length})`
+            : dict.table.zoneHand;
+
+  const nameplateToneClass = faultReaction
+    ? faultReaction.tone === "ember"
+      ? "border-[#dc4a24] bg-[#31130c]/95 ring-1 ring-[#dc4a24]/35"
+      : faultReaction.tone === "gold"
+        ? "border-[#fb923c] bg-[#2e170a]/95 ring-1 ring-[#fb923c]/35"
+        : "border-[#4ade80]/65 bg-[#10261a]/95 ring-1 ring-[#4ade80]/30"
+    : isVictimPulse
+      ? "border-[#dc4a24] bg-[#31130c]/95"
+      : isActiveTurn
+        ? "border-[#e2bd72] bg-[#241a11]/95 ring-1 ring-[#e2bd72]/40"
+        : escaped
+          ? "border-[#4ade80]/45 bg-[#102418]/90"
+          : isBlindPhase
+            ? "border-[#d4a857]/60 bg-[#1e150e]/95"
+            : "border-[rgba(212,168,87,0.28)] bg-[#140e0a]/88";
+
+  const subtitleToneClass = faultReaction
+    ? faultReaction.tone === "ember"
+      ? "font-semibold text-[#fecaca]"
+      : faultReaction.tone === "gold"
+        ? "font-semibold text-[#fed7aa]"
+        : "font-semibold text-[#86efac]"
+    : isBlindPhase
+      ? "text-[#e2bd72]"
+      : isActiveTurn
+        ? "text-[#f6f0e2]"
+        : "text-[#cbbda3]";
 
   const visibleHandFanCount = Math.min(player.hand_count, 4);
 
@@ -55,17 +92,7 @@ export const OpponentSeat = React.memo(function OpponentSeat({
     >
       {/* Slim walnut-brass nameplate pill */}
       <div
-        className={`flex w-full max-w-[228px] items-center justify-between gap-1 rounded-full border px-2 py-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.52)] backdrop-blur-xs transition-colors ${
-          isVictimPulse
-            ? "border-[#dc4a24] bg-[#31130c]/95"
-            : isActiveTurn
-              ? "border-[#e2bd72] bg-[#241a11]/95 ring-1 ring-[#e2bd72]/40"
-              : escaped
-                ? "border-[#4ade80]/45 bg-[#102418]/90"
-                : isBlindPhase
-                  ? "border-[#d4a857]/60 bg-[#1e150e]/95"
-                  : "border-[rgba(212,168,87,0.28)] bg-[#140e0a]/88"
-        }`}
+        className={`flex w-full max-w-[228px] items-center justify-between gap-1 rounded-full border px-2 py-1.5 shadow-[0_6px_16px_rgba(0,0,0,0.52)] backdrop-blur-xs transition-colors ${nameplateToneClass}`}
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <div
@@ -87,15 +114,7 @@ export const OpponentSeat = React.memo(function OpponentSeat({
             <p className="truncate text-[11px] font-semibold text-[#f4efe4]">
               {player.name}
             </p>
-            <p
-              className={`truncate text-[10px] font-medium ${
-                isBlindPhase
-                  ? "text-[#e2bd72]"
-                  : isActiveTurn
-                    ? "text-[#f6f0e2]"
-                    : "text-[#cbbda3]"
-              }`}
-            >
+            <p className={`truncate text-[10px] font-medium ${subtitleToneClass}`}>
               {statusText}
             </p>
           </div>

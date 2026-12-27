@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Dices,
+  Flame,
   Layers,
   Play,
   SlidersHorizontal,
@@ -65,6 +66,7 @@ export function LobbyView({ onStartMatch }: LobbyViewProps) {
   const [rules, setRules] = useState<HouseRules>(() =>
     buildPresetRules("chilean_classic"),
   );
+  const [strictMode, setStrictMode] = useState<boolean>(false);
   const [deckChoice, setDeckChoice] = useState<0 | 1 | 2>(0);
   const [showOptions, setShowOptions] = useState(false);
   // Empty by default -> generates a fresh random seed on deal without causing a double render on mount.
@@ -100,8 +102,8 @@ export function LobbyView({ onStartMatch }: LobbyViewProps) {
   };
 
   const launchMatch = () => {
-    audioEngine.setIntensity("normal");
-    audioEngine.play("deal_riffle");
+    audioEngine.setIntensity("normal", { strict: strictMode });
+    audioEngine.play(strictMode ? "strict_deal" : "deal_riffle");
     const seats: SeatConfig[] = [
       {
         name: profile.playerName || dict.table.you,
@@ -122,6 +124,7 @@ export function LobbyView({ onStartMatch }: LobbyViewProps) {
       rules: {
         ...rules,
         deck_count: effectiveDeckChoice,
+        strict_mode: strictMode,
       },
       seats,
     });
@@ -345,10 +348,64 @@ export function LobbyView({ onStartMatch }: LobbyViewProps) {
                     >
                       <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                       <span>
-                        {dict.lobby.dealMatch} · {playerCount}P
+                        {strictMode ? dict.lobby.dealStrictMatch : dict.lobby.dealMatch} ·{" "}
+                        {playerCount}P
                       </span>
                     </button>
                   </div>
+                </div>
+
+                {/* Compact Normal | Strict Competitive Mode Strip */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[rgba(212,168,87,0.14)] pt-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div
+                      role="group"
+                      aria-label={locale === "es" ? "Nivel de ayudas" : "Assistance mode"}
+                      className="inline-flex rounded-lg border border-[rgba(212,168,87,0.22)] bg-[#110c09] p-0.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioEngine.play("ui_toggle");
+                          setStrictMode(false);
+                        }}
+                        aria-pressed={!strictMode}
+                        className={`min-h-[32px] rounded-md px-3 text-xs font-bold transition-colors ${
+                          !strictMode
+                            ? "bg-[#2e2115] text-[#f6f0e2] ring-1 ring-[#e2bd72]/70"
+                            : "text-[#cbbda3] hover:text-[#f6f0e2]"
+                        }`}
+                      >
+                        {dict.lobby.modeNormal}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          audioEngine.play("ui_toggle");
+                          setStrictMode(true);
+                        }}
+                        aria-pressed={strictMode}
+                        className={`inline-flex min-h-[32px] items-center gap-1 rounded-md px-3 text-xs font-bold transition-colors ${
+                          strictMode
+                            ? "bg-[#431508] text-[#ffedd5] ring-1 ring-[#fb923c]/80"
+                            : "text-[#cbbda3] hover:text-[#f6f0e2]"
+                        }`}
+                      >
+                        <Flame className="h-3 w-3 text-[#fb923c]" aria-hidden="true" />
+                        {dict.lobby.modeStrict}
+                      </button>
+                    </div>
+
+                    {strictMode ? (
+                      <span className="rounded-full border border-[#fb923c]/55 bg-[#321208] px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold text-[#fed7aa]">
+                        {dict.lobby.strictBonusBadge}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <p className="text-xs text-[#cbbda3]">
+                    {strictMode ? dict.lobby.strictBrief : dict.lobby.normalBrief}
+                  </p>
                 </div>
 
                 {/* Active preset summary line + Table Options drawer toggle */}

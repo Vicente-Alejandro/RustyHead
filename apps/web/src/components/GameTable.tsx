@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, domAnimation, LazyMotion, m, MotionConfig } from "motion/react";
 import { MatchResultsModal } from "@/components/MatchResultsModal";
-import { OpponentSeat } from "@/components/OpponentSeat";
+import { type FaultReaction, OpponentSeat } from "@/components/OpponentSeat";
 import { PlayingCard } from "@/components/PlayingCard";
 import {
   type AnchorPoint,
@@ -51,6 +51,7 @@ interface FeltCallout {
   id: number;
   label: string;
   tone: "ember" | "gold" | "teal";
+  durationMs: number;
 }
 
 interface PlayFlightVector {
@@ -75,6 +76,18 @@ const TEMPO_MS: Record<BotTempo, number> = {
   relaxed: 640,
   crisp: 360,
   turbo: 190,
+};
+
+const STRICT_BOT_REACTION_MS: Record<BotTempo, number> = {
+  relaxed: 1900,
+  crisp: 1350,
+  turbo: 850,
+};
+
+const STRICT_HUMAN_BEAT_MS: Record<BotTempo, number> = {
+  relaxed: 1050,
+  crisp: 900,
+  turbo: 700,
 };
 
 const COMBO_STAGGER_SEC = [0, 0.034, 0.06, 0.08];
@@ -109,6 +122,30 @@ function deriveImpactCallout(
   locale: "en" | "es",
 ): Omit<FeltCallout, "id"> | null {
   for (const ev of events) {
+    if (ev.type === "fault_called") {
+      if (ev.auto_audited) {
+        return {
+          label: locale === "es" ? "¡FALTA AL SALIR!" : "ILLEGAL FINISH!",
+          tone: "ember",
+          durationMs: 950,
+        };
+      }
+      if (ev.was_valid) {
+        return {
+          label: locale === "es" ? `¡PILLADO! +${ev.picked_count}` : `BUSTED! +${ev.picked_count}`,
+          tone: "ember",
+          durationMs: 950,
+        };
+      }
+      return {
+        label:
+          locale === "es"
+            ? `¡FALSA ALARMA! +${ev.picked_count}`
+            : `FALSE CALL! +${ev.picked_count}`,
+        tone: "gold",
+        durationMs: 950,
+      };
+    }
     if (ev.type === "blind_flip_failed") {
       const code = formatCardCode(ev.card);
       return {
@@ -117,6 +154,7 @@ function deriveImpactCallout(
             ? `¡FALLÓ ${code}! (+${ev.picked_count})`
             : `BUST ${code} (+${ev.picked_count})`,
         tone: "ember",
+        durationMs: 760,
       };
     }
     if (ev.type === "blind_flip_succeeded") {
@@ -124,6 +162,7 @@ function deriveImpactCallout(
       return {
         label: locale === "es" ? `¡A CIEGAS ${code}!` : `BLIND ${code}!`,
         tone: "teal",
+        durationMs: 760,
       };
     }
     if (ev.type === "pile_burned") {
@@ -131,11 +170,13 @@ function deriveImpactCallout(
         return {
           label: locale === "es" ? "¡4 IGUALES!" : "4-OF-A-KIND!",
           tone: "ember",
+          durationMs: 760,
         };
       }
       return {
         label: locale === "es" ? "¡QUEMA!" : "BURNED!",
         tone: "ember",
+        durationMs: 760,
       };
     }
     if (ev.type === "joker_dumped") {
@@ -145,22 +186,50 @@ function deriveImpactCallout(
             ? `¡JOKER +${ev.dumped_count}!`
             : `JOKER +${ev.dumped_count}!`,
         tone: "ember",
+        durationMs: 760,
       };
     }
     if (ev.type === "direction_reversed") {
       return {
         label: locale === "es" ? "¡GIRO!" : "REVERSED!",
         tone: "gold",
+        durationMs: 760,
       };
     }
     if (ev.type === "player_skipped") {
       return {
         label: locale === "es" ? "¡SALTA!" : "SKIPPED!",
         tone: "gold",
+        durationMs: 760,
       };
     }
   }
   return null;
+}
+
+/** Shared pure bot step delay — zero spoilers (identical for legal & illegal plays). */
+function computeBotStepDelayMs(
+  snapshot: GameSnapshot,
+  botTempo: BotTempo,
+  watchFast: boolean,
+): number {
+  const hasDramaticBeat = snapshot.last_events.some(
+    (e) =>
+      e.type === "blind_flip_failed" ||
+      e.type === "joker_dumped" ||
+      e.type === "fault_called",
+  );
+  const lastPlayWasHuman = snapshot.last_events.some(
+    (e) => e.type === "cards_played" && e.player_id === snapshot.human_player_id,
+  );
+  const baseDelay = watchFast
+    ? 95
+    : snapshot.rules.strict_mode
+      ? lastPlayWasHuman
+        ? STRICT_HUMAN_BEAT_MS[botTempo]
+        : STRICT_BOT_REACTION_MS[botTempo]
+      : TEMPO_MS[botTempo];
+  return !watchFast && hasDramaticBeat ? Math.max(baseDelay, 950) : baseDelay;
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -191,6 +260,9 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   const burnTimerRef = useRef<number | null>(null);
   const victimTimerRef = useRef<number | null>(null);
   const calloutTimerRef = useRef<number | null>(null);
+  const faultReactionTimerRef = useRef<number | null>(null);
+  const strictIntroTimerRef = useRef<number | null>(null);
+  const strictIntroShownRef = useRef<boolean>(false);
   const calloutSeqRef = useRef<number>(0);
   const flightSeqRef = useRef<number>(0);
 
@@ -207,9 +279,13 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   const seatRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const directionIconRef = useRef<HTMLSpanElement | null>(null);
   const calloutElRef = useRef<HTMLDivElement | null>(null);
+  const strictIntroElRef = useRef<HTMLDivElement | null>(null);
+  const faultDrainRef = useRef<HTMLSpanElement | null>(null);
   const recoilAnimRef = useRef<Animation | null>(null);
   const dirAnimRef = useRef<Animation | null>(null);
   const calloutAnimRef = useRef<Animation | null>(null);
+  const strictIntroAnimRef = useRef<Animation | null>(null);
+  const faultDrainAnimRef = useRef<Animation | null>(null);
 
   const anchorsRef = useRef<TableAnchorCache>({
     discard: { x: 400, y: 240 },
@@ -230,6 +306,8 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   const [burnPulse, setBurnPulse] = useState(false);
   const [victimPulseId, setVictimPulseId] = useState<number | null>(null);
   const [callout, setCallout] = useState<FeltCallout | null>(null);
+  const [faultReactions, setFaultReactions] = useState<Record<number, FaultReaction>>({});
+  const [showStrictIntro, setShowStrictIntro] = useState(false);
   const [flights, setFlights] = useState<FlightEvent[]>([]);
   const [playFlight, setPlayFlight] = useState<PlayFlightVector>({
     dx: 0,
@@ -346,18 +424,116 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
               offset: 1,
             },
           ],
-      { duration: 760, easing: "linear", fill: "both" },
+      { duration: callout.durationMs, easing: "linear", fill: "both" },
     );
   }, [callout]);
+
+  // 1.4s non-blocking Turn-1 felt stamp when a Strict match enters live play (auto-cancels on action/callout)
+  useLayoutEffect(() => {
+    const el = strictIntroElRef.current;
+    if (!showStrictIntro || callout || !el || typeof el.animate !== "function") return;
+
+    strictIntroAnimRef.current?.cancel();
+    const reduced = prefersReducedMotion();
+    strictIntroAnimRef.current = el.animate(
+      reduced
+        ? [
+            { opacity: 0, offset: 0, easing: "ease" },
+            { opacity: 0.94, offset: 0.16, easing: "linear" },
+            { opacity: 0.94, offset: 0.8, easing: "ease" },
+            { opacity: 0, offset: 1 },
+          ]
+        : [
+            {
+              opacity: 0,
+              transform: "translate3d(-50%, -44%, 0) scale(0.96)",
+              offset: 0,
+              easing: EASE_OUT_CSS,
+            },
+            {
+              opacity: 0.95,
+              transform: "translate3d(-50%, -50%, 0) scale(1)",
+              offset: 0.18,
+              easing: "linear",
+            },
+            {
+              opacity: 0.95,
+              transform: "translate3d(-50%, -50%, 0) scale(1)",
+              offset: 0.8,
+              easing: EASE_OUT_CSS,
+            },
+            {
+              opacity: 0,
+              transform: "translate3d(-50%, -56%, 0) scale(0.97)",
+              offset: 1,
+            },
+          ],
+      { duration: 1400, easing: "linear", fill: "both" },
+    );
+  }, [showStrictIntro, callout]);
+
+  // Zero-spoiler 2px reaction-window hairline on the Call Fault! stud (GPU scaleX only, lockstep with bot scheduler)
+  useLayoutEffect(() => {
+    const el = faultDrainRef.current;
+    faultDrainAnimRef.current?.cancel();
+    faultDrainAnimRef.current = null;
+    if (!el) return;
+
+    if (
+      !snapshot ||
+      !snapshot.rules.strict_mode ||
+      snapshot.phase !== "playing" ||
+      !snapshot.legal_moves.can_call_fault ||
+      watchFast
+    ) {
+      el.style.opacity = "0";
+      el.style.transform = "scaleX(0)";
+      return;
+    }
+
+    const currentPlayer = snapshot.players.find(
+      (p) => p.id === snapshot.current_player_id,
+    );
+    const botCountdownPaused =
+      showQuickRules ||
+      !currentPlayer ||
+      currentPlayer.is_human ||
+      snapshot.human_escaped;
+
+    if (botCountdownPaused || prefersReducedMotion() || typeof el.animate !== "function") {
+      el.style.opacity = "0.9";
+      el.style.transform = "scaleX(1)";
+      return;
+    }
+
+    const delayMs = computeBotStepDelayMs(snapshot, botTempo, watchFast);
+    el.style.opacity = "0.95";
+    el.style.transform = "scaleX(1)";
+    faultDrainAnimRef.current = el.animate(
+      [
+        { transform: "scaleX(1)", opacity: 0.95 },
+        { transform: "scaleX(0)", opacity: 0.55 },
+      ],
+      { duration: delayMs, easing: "linear", fill: "forwards" },
+    );
+  }, [snapshot, botTempo, watchFast, showQuickRules]);
 
   useEffect(() => {
     return () => {
       if (burnTimerRef.current !== null) window.clearTimeout(burnTimerRef.current);
       if (victimTimerRef.current !== null) window.clearTimeout(victimTimerRef.current);
       if (calloutTimerRef.current !== null) window.clearTimeout(calloutTimerRef.current);
+      if (faultReactionTimerRef.current !== null) {
+        window.clearTimeout(faultReactionTimerRef.current);
+      }
+      if (strictIntroTimerRef.current !== null) {
+        window.clearTimeout(strictIntroTimerRef.current);
+      }
       recoilAnimRef.current?.cancel();
       dirAnimRef.current?.cancel();
       calloutAnimRef.current?.cancel();
+      strictIntroAnimRef.current?.cancel();
+      faultDrainAnimRef.current?.cancel();
     };
   }, []);
 
@@ -441,6 +617,13 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
       // 2. High-signal felt callout (strictly rare events)
       const nextCallout = deriveImpactCallout(next.last_events, locale);
       if (nextCallout && !watchFast) {
+        if (strictIntroTimerRef.current !== null) {
+          window.clearTimeout(strictIntroTimerRef.current);
+          strictIntroTimerRef.current = null;
+        }
+        strictIntroAnimRef.current?.cancel();
+        setShowStrictIntro(false);
+
         if (calloutTimerRef.current !== null) {
           window.clearTimeout(calloutTimerRef.current);
         }
@@ -449,7 +632,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
         calloutTimerRef.current = window.setTimeout(() => {
           setCallout(null);
           calloutTimerRef.current = null;
-        }, 780);
+        }, nextCallout.durationMs + 20);
       }
 
       // Collect all flights for this turn in one batch so same-turn combos (e.g. blind 10 -> burn) never erase each other
@@ -556,9 +739,77 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
         }
       }
 
-      // 6. Pile Sweep into Hand / Seat on Pickup or Joker Dump
+      // 6. Pile Sweep into Hand / Seat on Fault Call, Pickup, or Joker Dump
+      const faultEvent = next.last_events.find((e) => e.type === "fault_called");
       const dumpEvent = next.last_events.find((e) => e.type === "joker_dumped");
-      if (dumpEvent && dumpEvent.type === "joker_dumped") {
+      if (faultEvent && faultEvent.type === "fault_called") {
+        clearPriorTurns = true;
+        if (!watchFast) {
+          triggerMatRecoil();
+          const reactions: Record<number, FaultReaction> = {};
+          if (faultEvent.auto_audited) {
+            if (faultEvent.penalized_player_id !== next.human_player_id) {
+              reactions[faultEvent.penalized_player_id] = {
+                text: locale === "es" ? "¡No se sale así!" : "Foul finish!",
+                tone: "ember",
+              };
+            }
+          } else if (faultEvent.was_valid) {
+            if (faultEvent.offender_player_id !== next.human_player_id) {
+              reactions[faultEvent.offender_player_id] = {
+                text: locale === "es" ? "¡Me pillaron!" : "Caught!",
+                tone: "ember",
+              };
+            }
+            if (faultEvent.caller_player_id !== next.human_player_id) {
+              reactions[faultEvent.caller_player_id] = {
+                text: locale === "es" ? "¡Te vi!" : "Spotted!",
+                tone: "gold",
+              };
+            }
+          } else if (faultEvent.offender_player_id !== next.human_player_id) {
+            reactions[faultEvent.offender_player_id] = {
+              text: locale === "es" ? "¡Era legal!" : "Clean!",
+              tone: "emerald",
+            };
+          }
+
+          if (Object.keys(reactions).length > 0) {
+            if (faultReactionTimerRef.current !== null) {
+              window.clearTimeout(faultReactionTimerRef.current);
+            }
+            setFaultReactions(reactions);
+            faultReactionTimerRef.current = window.setTimeout(() => {
+              setFaultReactions({});
+              faultReactionTimerRef.current = null;
+            }, 1100);
+          }
+        }
+        if (victimTimerRef.current !== null) window.clearTimeout(victimTimerRef.current);
+        setVictimPulseId(faultEvent.penalized_player_id);
+        victimTimerRef.current = window.setTimeout(() => {
+          setVictimPulseId(null);
+          victimTimerRef.current = null;
+        }, 620);
+
+        if (allowFlights) {
+          const prevCards = prev?.play_pile_preview ?? [];
+          const playedCards =
+            playEvent && playEvent.type === "cards_played" ? playEvent.cards : [];
+          const sweepCards = [...prevCards.slice(-3), ...playedCards.slice(-1)].slice(-4);
+          if (sweepCards.length > 0) {
+            flightSeqRef.current += 1;
+            turnFlights.push({
+              id: flightSeqRef.current,
+              kind: "sweep",
+              cards: sweepCards,
+              from: anchors.discard,
+              to: seatOrigin(faultEvent.penalized_player_id, "hand"),
+              durationMs: sweepDur,
+            });
+          }
+        }
+      } else if (dumpEvent && dumpEvent.type === "joker_dumped") {
         clearPriorTurns = true;
         if (victimTimerRef.current !== null) window.clearTimeout(victimTimerRef.current);
         setVictimPulseId(dumpEvent.victim_player_id);
@@ -638,6 +889,16 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     let cancelled = false;
     settledMatchRef.current = false;
     prevWasHumanTurnRef.current = false;
+    strictIntroShownRef.current = false;
+    if (strictIntroTimerRef.current !== null) {
+      window.clearTimeout(strictIntroTimerRef.current);
+      strictIntroTimerRef.current = null;
+    }
+    if (faultReactionTimerRef.current !== null) {
+      window.clearTimeout(faultReactionTimerRef.current);
+      faultReactionTimerRef.current = null;
+    }
+    strictIntroAnimRef.current?.cancel();
     setSnapshot(null);
     setSettlement(null);
     setWatchFast(false);
@@ -645,9 +906,11 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     setSwapHandCardId(null);
     setSwapFaceUpCardId(null);
     setCallout(null);
+    setFaultReactions({});
+    setShowStrictIntro(false);
     setFlights([]);
     setErrorMessage(null);
-    audioEngine.setIntensity("normal");
+    audioEngine.setIntensity("normal", { strict: config.rules.strict_mode });
 
     RustyHeadSession.create(config)
       .then(({ session, snapshot: initialSnapshot }) => {
@@ -680,7 +943,25 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     const anyBlind = snapshot.players.some(
       (p) => p.active_zone === "face_down" && p.finish_rank === null,
     );
-    audioEngine.setIntensity(anyBlind ? "endgame" : "normal");
+    audioEngine.setIntensity(anyBlind ? "endgame" : "normal", {
+      strict: snapshot.rules.strict_mode,
+    });
+
+    if (
+      snapshot.rules.strict_mode &&
+      snapshot.phase === "playing" &&
+      !strictIntroShownRef.current
+    ) {
+      strictIntroShownRef.current = true;
+      setShowStrictIntro(true);
+      if (strictIntroTimerRef.current !== null) {
+        window.clearTimeout(strictIntroTimerRef.current);
+      }
+      strictIntroTimerRef.current = window.setTimeout(() => {
+        setShowStrictIntro(false);
+        strictIntroTimerRef.current = null;
+      }, 1420);
+    }
 
     const nowHumanTurn =
       snapshot.phase === "playing" && snapshot.legal_moves.is_human_turn;
@@ -703,6 +984,14 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     (action: GameAction) => {
       const session = sessionRef.current;
       if (!session) return;
+      if (action.type !== "swap_card" && action.type !== "confirm_setup") {
+        if (strictIntroTimerRef.current !== null) {
+          window.clearTimeout(strictIntroTimerRef.current);
+          strictIntroTimerRef.current = null;
+        }
+        strictIntroAnimRef.current?.cancel();
+        setShowStrictIntro(false);
+      }
       try {
         const prev = snapshotRef.current;
         const next = session.applyAction(action);
@@ -744,11 +1033,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
     if (!currentPlayer || currentPlayer.is_human) return;
     if (snapshot.human_escaped && !watchFast) return;
 
-    const hasDramaticBeat = snapshot.last_events.some(
-      (e) => e.type === "blind_flip_failed" || e.type === "joker_dumped",
-    );
-    const baseDelay = watchFast ? 95 : TEMPO_MS[botTempo];
-    const delay = !watchFast && hasDramaticBeat ? Math.max(baseDelay, 950) : baseDelay;
+    const delay = computeBotStepDelayMs(snapshot, botTempo, watchFast);
     const timer = window.setTimeout(() => {
       const session = sessionRef.current;
       if (!session) return;
@@ -935,6 +1220,14 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
           handlePlaySelected();
         }
       } else if (
+        (e.key === "f" || e.key === "F") &&
+        !isOnInteractiveControl &&
+        snapshot.phase === "playing" &&
+        snapshot.legal_moves.can_call_fault
+      ) {
+        e.preventDefault();
+        dispatchAction({ type: "call_fault", caller_player_id: humanPlayer.id });
+      } else if (
         (e.key === "p" || e.key === "P") &&
         !isOnInteractiveControl &&
         snapshot.phase === "playing" &&
@@ -996,7 +1289,10 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
 
   if (!snapshot || !humanPlayer) {
     return (
-      <div className="poker-room-floor flex flex-1 items-center justify-center p-12 text-sm text-[#cbbda3]">
+      <div
+        data-strict={config.rules.strict_mode ? "true" : undefined}
+        className="poker-room-floor flex flex-1 items-center justify-center p-12 text-sm text-[#cbbda3]"
+      >
         {locale === "es" ? "Repartiendo cartas..." : "Dealing cards..."}
       </div>
     );
@@ -1019,10 +1315,12 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
             : dict.table.constraintAtLeast(constraint.effective_rank)
           : dict.table.constraintAny;
 
+  const isStrict = snapshot.rules.strict_mode;
   const feedText = formatLatestEventFeed(
     snapshot.last_events,
     snapshot.players,
     locale,
+    isStrict,
   );
 
   const selectedRank = selectedCardIds.length
@@ -1064,7 +1362,10 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
   return (
     <LazyMotion features={domAnimation}>
       <MotionConfig reducedMotion="user">
-        <div className="poker-room-floor flex flex-1 flex-col items-center justify-between px-2 py-2.5 sm:px-5 sm:py-3">
+        <div
+          data-strict={isStrict ? "true" : undefined}
+          className="poker-room-floor flex flex-1 flex-col items-center justify-between px-2 py-2.5 sm:px-5 sm:py-3"
+        >
           {/* Floating Top Parlor Utility Strip (above the leather bolster) */}
           <div className="relative z-20 mx-auto mb-2.5 flex w-full max-w-7xl flex-wrap items-center justify-between gap-2">
             <button
@@ -1088,6 +1389,13 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
             </div>
 
             <div className="order-2 flex items-center gap-1.5 sm:order-3">
+              {isStrict ? (
+                <span className="inline-flex min-h-[38px] items-center gap-1 rounded-full border border-[#fb923c]/55 bg-[#2e1107]/92 px-3 font-mono-tabular text-[11px] font-bold tracking-wider text-[#fed7aa]">
+                  <Flame className="h-3.5 w-3.5 text-[#fb923c]" aria-hidden="true" />
+                  {dict.table.strictBadge}
+                </span>
+              ) : null}
+
               <span
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-[rgba(212,168,87,0.28)] bg-[#140e0a]/90 px-3 text-xs font-medium text-[#cbbda3]"
                 title={
@@ -1173,6 +1481,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                           snapshot.current_player_id === bot.id
                         }
                         isVictimPulse={victimPulseId === bot.id}
+                        faultReaction={faultReactions[bot.id] ?? null}
                         backId={profile.equippedCardBack}
                         locale={locale}
                       />
@@ -1313,8 +1622,31 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                     <div className="flex flex-col items-center gap-1.5 sm:gap-2">
                       <div
                         ref={discardWellRef}
-                        className="felt-card-mat relative flex h-[114px] w-[84px] items-center justify-center sm:h-[154px] sm:w-[114px]"
+                        className={`felt-card-mat relative flex h-[114px] w-[84px] items-center justify-center sm:h-[154px] sm:w-[114px] ${
+                          isStrict
+                            ? "border-[#e8c684]/45 shadow-[inset_0_2px_10px_rgba(0,0,0,0.52),0_0_0_1px_rgba(196,112,54,0.28)]"
+                            : ""
+                        }`}
                       >
+                        {/* 1.4s non-blocking Turn-1 felt stamp on Strict entry */}
+                        {showStrictIntro && !callout ? (
+                          <div
+                            ref={strictIntroElRef}
+                            aria-hidden="true"
+                            style={{ opacity: 0 }}
+                            className="pointer-events-none absolute top-1/2 left-1/2 z-40 flex flex-col items-center rounded-xl border border-[#e8c684]/55 bg-[#1b0d07]/94 px-3.5 py-1.5 text-center whitespace-nowrap shadow-2xl backdrop-blur-xs"
+                          >
+                            <span className="font-display text-xs font-extrabold tracking-[0.14em] text-[#ffedd5] uppercase">
+                              {locale === "es" ? "MESA ESTRICTA" : "STRICT TABLE"}
+                            </span>
+                            <span className="font-mono-tabular mt-0.5 text-[10px] font-semibold tracking-wider text-[#e8c684]">
+                              {locale === "es"
+                                ? "SIN AYUDAS · [F] FALTA"
+                                : "NO AIDS · [F] FAULT"}
+                            </span>
+                          </div>
+                        ) : null}
+
                         {/* Interruptible WAAPI felt callout anchored inside the Discard Well */}
                         {callout ? (
                           <div
@@ -1419,33 +1751,43 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                         )}
                       </div>
 
-                      {/* Crisp tabletop constraint pill */}
+                      {/* Crisp tabletop constraint pill (pure pile count only in Strict Mode — zero spoilers!) */}
                       <div className="flex flex-wrap items-center justify-center gap-1.5">
-                        <div
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono-tabular text-xs font-bold whitespace-nowrap shadow-md sm:px-3 ${
-                            constraint.mode === "at_most_seven"
-                              ? "border-[#fb923c] bg-[#431407]/95 text-[#ffedd5]"
-                              : constraint.mode === "any"
-                                ? "border-[#5eead4]/45 bg-[#0c2d29]/92 text-[#ccfbf1]"
-                                : "border-[#d4a857]/55 bg-[#17110c]/95 text-[#f4efe4]"
-                          }`}
-                        >
-                          <span>{constraintSymbol}</span>
-                          <span className="text-[#d4a857]/50">·</span>
-                          <span className="text-[#e2bd72]">{constraint.pile_count}</span>
-                        </div>
+                        {isStrict ? (
+                          <div className="inline-flex items-center gap-1.5 rounded-full border border-[#d4a857]/45 bg-[#17110c]/95 px-3 py-0.5 font-mono-tabular text-xs font-bold whitespace-nowrap text-[#f4efe4] shadow-md">
+                            <span>{dict.table.discardPile}</span>
+                            <span className="text-[#d4a857]/50">·</span>
+                            <span className="text-[#e2bd72]">{constraint.pile_count}</span>
+                          </div>
+                        ) : (
+                          <>
+                            <div
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono-tabular text-xs font-bold whitespace-nowrap shadow-md sm:px-3 ${
+                                constraint.mode === "at_most_seven"
+                                  ? "border-[#fb923c] bg-[#431407]/95 text-[#ffedd5]"
+                                  : constraint.mode === "any"
+                                    ? "border-[#5eead4]/45 bg-[#0c2d29]/92 text-[#ccfbf1]"
+                                    : "border-[#d4a857]/55 bg-[#17110c]/95 text-[#f4efe4]"
+                              }`}
+                            >
+                              <span>{constraintSymbol}</span>
+                              <span className="text-[#d4a857]/50">·</span>
+                              <span className="text-[#e2bd72]">{constraint.pile_count}</span>
+                            </div>
 
-                        {snapshot.rules.four_of_a_kind_burns &&
-                        constraint.consecutive_top_rank_count >= 2 &&
-                        constraint.top_card ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#7c2d12]/95 px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold whitespace-nowrap text-[#fed7aa]">
-                            <Flame className="h-3 w-3" aria-hidden="true" />
-                            {dict.table.fourKindThreat(
-                              constraint.consecutive_top_rank_count,
-                              constraint.top_card.rank,
-                            )}
-                          </span>
-                        ) : null}
+                            {snapshot.rules.four_of_a_kind_burns &&
+                            constraint.consecutive_top_rank_count >= 2 &&
+                            constraint.top_card ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-[#7c2d12]/95 px-2.5 py-0.5 font-mono-tabular text-[11px] font-bold whitespace-nowrap text-[#fed7aa]">
+                                <Flame className="h-3 w-3" aria-hidden="true" />
+                                {dict.table.fourKindThreat(
+                                  constraint.consecutive_top_rank_count,
+                                  constraint.top_card.rank,
+                                )}
+                              </span>
+                            ) : null}
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -1495,6 +1837,22 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                       </span>
                     </div>
                   </div>
+
+                  {/* Diegetic silk-screened wool baize inscription (Strict Table only) */}
+                  {isStrict ? (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none mt-2.5 flex select-none items-center gap-3 text-[10px] font-bold tracking-[0.26em] text-[#efd49c]/40 uppercase sm:mt-3.5"
+                    >
+                      <span className="h-px w-8 bg-[#efd49c]/25 sm:w-12" />
+                      <span>
+                        {locale === "es"
+                          ? "MESA ESTRICTA · CANTA FALTA"
+                          : "STRICT TABLE · CALL FAULT"}
+                      </span>
+                      <span className="h-px w-8 bg-[#efd49c]/25 sm:w-12" />
+                    </div>
+                  ) : null}
                 </section>
 
                 {/* Lower Felt Arc: Human Reserve & Gently Fanned Hand directly on the baize */}
@@ -1616,7 +1974,7 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                             : dict.table.zoneFaceUp}
                       </div>
                     ) : (
-                      <div className="flex max-w-full items-end overflow-x-auto px-3 pt-8 pb-4 sm:px-4">
+                      <div className="flex max-w-full items-end overflow-x-auto overflow-y-hidden px-5 pt-8 pb-7 sm:px-6">
                         <div className={`mx-auto flex items-end ${handSpacingClass}`}>
                           {humanPlayer.hand.map((card, idx) => {
                             const isPlayable =
@@ -1677,7 +2035,11 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
           {/* Low-Profile Walnut & Brass Armrest Action Bar */}
           <section
             aria-label="Turn controls"
-            className={`relative z-20 mx-auto mt-2.5 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 shadow-[0_14px_32px_rgba(0,0,0,0.7)] transition-colors sm:px-5 ${
+            className={`relative z-20 mx-auto mt-2.5 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-2xl border px-3.5 py-2 transition-colors sm:px-5 ${
+              isStrict
+                ? "shadow-[inset_0_1px_0_rgba(232,169,104,0.28),0_14px_32px_rgba(0,0,0,0.75)]"
+                : "shadow-[0_14px_32px_rgba(0,0,0,0.7)]"
+            } ${
               isHumanPlayingTurn
                 ? "border-[#e2bd72]/75 bg-[#19120d]/95"
                 : "border-[rgba(212,168,87,0.24)] bg-[#140e0a]/92"
@@ -1729,6 +2091,43 @@ export function GameTable({ config, onBackToLobby, onRematch }: GameTableProps) 
                 >
                   ×{matchingPlayableCount}
                 </button>
+              ) : null}
+
+              {isStrict && snapshot.phase === "playing" ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={!snapshot.legal_moves.can_call_fault}
+                    onClick={() =>
+                      dispatchAction({
+                        type: "call_fault",
+                        caller_player_id: humanPlayer.id,
+                      })
+                    }
+                    title={
+                      locale === "es"
+                        ? "Reclamar carta ilegal en el pozo (F) — Si la jugada era válida, comes tú"
+                        : "Challenge an illegal play on the pile (F) — False calls eat the pile"
+                    }
+                    className="relative flex min-h-[38px] items-center gap-1.5 overflow-hidden rounded-lg border border-[#e8a968]/65 bg-gradient-to-b from-[#4c2110] via-[#34140a] to-[#210b05] px-3.5 text-xs font-bold text-[#ffedd5] shadow-[inset_0_1px_0_rgba(255,224,180,0.28),0_3px_10px_rgba(0,0,0,0.55)] transition-[transform,border-color,opacity] duration-100 ease-out hover:border-[#fb923c] active:translate-y-[2px] disabled:cursor-not-allowed disabled:opacity-35 disabled:active:translate-y-0"
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5 text-[#fb923c]" aria-hidden="true" />
+                    <span>{dict.table.callFault}</span>
+                    <kbd className="font-mono-tabular hidden rounded border border-[#e8a968]/35 bg-[#160804] px-1 text-[10px] text-[#fed7aa] sm:inline">
+                      F
+                    </kbd>
+                    <span
+                      ref={faultDrainRef}
+                      aria-hidden="true"
+                      style={{ opacity: 0, transform: "scaleX(0)" }}
+                      className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] origin-left bg-gradient-to-r from-[#fb923c] to-[#fde68a]"
+                    />
+                  </button>
+                  <span
+                    aria-hidden="true"
+                    className="hidden h-5 w-px bg-[#d4a857]/20 sm:block"
+                  />
+                </>
               ) : null}
 
               <button

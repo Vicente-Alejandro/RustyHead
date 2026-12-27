@@ -272,6 +272,61 @@
 }
 
 /* ==========================================================================
+   Strict / Competitive Back-Room VIP Table Atmosphere (data-strict="true")
+   Works seamlessly across all 4 felt themes via luminance & copper-gilt trim.
+   ========================================================================== */
+
+.poker-room-floor[data-strict="true"] {
+  background-color: #060403;
+  background-image: radial-gradient(
+    ellipse 58% 44% at 50% 44%,
+    rgba(86, 50, 24, 0.24) 0%,
+    rgba(10, 7, 5, 0.94) 64%,
+    #050302 100%
+  );
+}
+
+[data-strict="true"] .poker-table-bezel {
+  background: linear-gradient(
+    180deg,
+    rgba(242, 194, 128, 0.8) 0%,
+    rgba(196, 112, 54, 0.56) 46%,
+    rgba(102, 46, 22, 0.72) 100%
+  );
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.86),
+    inset 0 1px 1px rgba(255, 228, 186, 0.55);
+}
+
+[data-strict="true"] .poker-table-felt {
+  background-image:
+    radial-gradient(
+      ellipse 48% 40% at 50% 45%,
+      rgba(255, 232, 178, 0.14) 0%,
+      rgba(255, 232, 178, 0.03) 40%,
+      rgba(0, 0, 0, 0) 68%
+    ),
+    radial-gradient(
+      ellipse 74% 68% at 50% 46%,
+      var(--felt-center, #173c2e) 0%,
+      var(--felt-edge, #0a1b14) 100%
+    );
+  box-shadow:
+    inset 0 22px 46px rgba(0, 0, 0, 0.84),
+    inset 0 -16px 36px rgba(0, 0, 0, 0.74),
+    inset 20px 0 38px rgba(0, 0, 0, 0.58),
+    inset -20px 0 38px rgba(0, 0, 0, 0.58);
+}
+
+/* Monte Carlo double-line champagne-gilt silk-screen rail */
+[data-strict="true"] .poker-table-felt::after {
+  border-color: rgba(236, 202, 134, 0.3);
+  box-shadow:
+    inset 0 0 0 4px rgba(0, 0, 0, 0.16),
+    inset 0 0 0 5px rgba(236, 202, 134, 0.14);
+}
+
+/* ==========================================================================
    GPU-Only Tactile Motion Primitives (Emil Kowalski Motion Spec)
    ========================================================================== */
 
