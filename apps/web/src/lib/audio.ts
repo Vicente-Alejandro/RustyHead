@@ -28,6 +28,7 @@ export type SoundCue =
   | "modal_close"
   | "chip_clink"
   | "deal_riffle"
+  | "strict_deal"
   | "turn_chime"
   | "card_select"
   | "card_swap"
@@ -41,6 +42,8 @@ export type SoundCue =
   | "pile_pickup"
   | "blind_success"
   | "blind_fail"
+  | "fault_caught"
+  | "fault_false"
   | "escape_win"
   | "carecaca_loss"
   | "unlock_chime";
@@ -230,6 +233,7 @@ class TabletopAudioEngine {
   private lastHoverAt = 0;
   private lastSfxAt = 0;
   private lastSkipAt = 0;
+  private preferStrictOpener = false;
 
   getCurrentTrack = (): TrackMeta | null => this.currentTrackMeta;
 
@@ -276,11 +280,21 @@ class TabletopAudioEngine {
   /**
    * Transitions smoothly between Lobby playlist and Match playlist, or lifts
    * playback intensity in blind endgame without restarting the current track.
+   * When `strict: true` is passed on a Lobby -> Match transition, biases the opening
+   * track toward the tensest noir/duel tracks ("Velvet Bluff" / "Última Carta").
    */
-  setIntensity(next: MusicIntensity): void {
+  setIntensity(next: MusicIntensity, options?: { strict?: boolean }): void {
     const prevPool: TrackPool = this.intensity === "lobby" ? "lobby" : "match";
     const nextPool: TrackPool = next === "lobby" ? "lobby" : "match";
     this.intensity = next;
+
+    if (options?.strict !== undefined) {
+      this.preferStrictOpener = options.strict;
+    }
+
+    if (prevPool !== nextPool && nextPool === "match" && this.preferStrictOpener) {
+      this.seedStrictMatchQueue();
+    }
 
     if (!this.ctx) return;
 
@@ -303,6 +317,17 @@ class TabletopAudioEngine {
         0.45,
       );
     }
+  }
+
+  private seedStrictMatchQueue(): void {
+    const tenseIds = ["bgm-match-velvetbluff", "bgm-match-ultimacarta"];
+    const lastMatch = this.lastPlayedByPool.match;
+    const preferred =
+      lastMatch && tenseIds.includes(lastMatch)
+        ? tenseIds.find((id) => id !== lastMatch)!
+        : tenseIds[Math.floor(Math.random() * tenseIds.length)]!;
+    const rest = shuffleTrackIds("match", null).filter((id) => id !== preferred);
+    this.matchQueue = [preferred, ...rest];
   }
 
   /** Manually skips to the next shuffled track in the active pool (600ms debounced). */
@@ -864,6 +889,27 @@ class TabletopAudioEngine {
         }
         break;
       }
+      case "strict_deal": {
+        // Riffle deal + crisp brass-latch / lighter-snap tail signaling high-stakes Strict table
+        for (let i = 0; i < 6; i++) {
+          this.playFilteredNoise(
+            ctx,
+            now + i * 0.034,
+            0.045,
+            "bandpass",
+            1700 + i * 160,
+            1100,
+            0.24,
+            1.6,
+          );
+        }
+        const latchAt = now + 0.19;
+        this.playFilteredNoise(ctx, latchAt, 0.045, "bandpass", 3200, 4800, 0.28, 3.5);
+        this.playTone(ctx, latchAt, 0.14, 2140, 2100, "sine", 0.09);
+        this.playTone(ctx, latchAt + 0.015, 0.16, 3210, 3160, "sine", 0.07);
+        this.playTone(ctx, latchAt + 0.02, 0.11, 135, 82, "triangle", 0.18);
+        break;
+      }
       case "turn_chime": {
         this.playTone(ctx, now, 0.2, 587.33, 587.33, "sine", 0.075);
         this.playTone(ctx, now + 0.055, 0.25, 880, 880, "triangle", 0.065);
@@ -948,6 +994,29 @@ class TabletopAudioEngine {
         this.playTone(ctx, now, 0.18, 311.13, 233.08, "sawtooth", 0.12);
         this.playTone(ctx, now + 0.12, 0.28, 220, 146.83, "triangle", 0.16);
         this.playFilteredNoise(ctx, now + 0.08, 0.22, "lowpass", 1100, 260, 0.3, 1.0);
+        break;
+      }
+      case "fault_caught": {
+        // Polarized bust sting: intensity >= 3 (human busted a bot) rises triumphantly;
+        // intensity <= 2 (human got busted) drops into a low ominous brass thud.
+        this.duckBackground(0.55);
+        this.playFilteredNoise(ctx, now, 0.08, "bandpass", 1850, 560, 0.46, 1.2);
+        this.playFilteredNoise(ctx, now + 0.01, 0.04, "bandpass", 3100, 4400, 0.24, 2.8);
+        if (clampedIntensity >= 3) {
+          this.playTone(ctx, now, 0.12, 146.83, 146.83, "triangle", 0.22);
+          this.playTone(ctx, now + 0.04, 0.22, 392.0, 587.33, "triangle", 0.18);
+          this.playTone(ctx, now + 0.09, 0.28, 587.33, 880.0, "sine", 0.15);
+        } else {
+          this.playTone(ctx, now, 0.16, 220.0, 146.83, "triangle", 0.24);
+          this.playTone(ctx, now + 0.06, 0.28, 293.66, 196.0, "sawtooth", 0.13);
+        }
+        break;
+      }
+      case "fault_false": {
+        // Dry wood knock + wry muted-brass droop (zero arcade cheese)
+        this.playFilteredNoise(ctx, now, 0.055, "bandpass", 920, 440, 0.28, 2.2);
+        this.playTone(ctx, now + 0.03, 0.14, 261.63, 246.94, "sawtooth", 0.1);
+        this.playTone(ctx, now + 0.15, 0.24, 220.0, 185.0, "sawtooth", 0.11);
         break;
       }
       case "escape_win": {

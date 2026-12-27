@@ -21,6 +21,7 @@ export function formatLatestEventFeed(
   events: GameEvent[],
   players: PlayerView[],
   locale: Locale,
+  strictMode = false,
 ): string {
   if (events.length === 0) {
     return locale === "es"
@@ -32,22 +33,41 @@ export function formatLatestEventFeed(
     players.find((p) => p.id === id)?.name ?? `Player ${id + 1}`;
 
   // Prioritize the highest-signal event in the batch.
-  const priorityOrder: GameEvent["type"][] = [
-    "match_finished",
-    "pile_burned",
-    "joker_dumped",
-    "blind_flip_failed",
-    "blind_flip_succeeded",
-    "player_escaped",
-    "seven_trap_set",
-    "player_skipped",
-    "direction_reversed",
-    "pile_picked_up",
-    "cards_played",
-    "swap_performed",
-    "setup_locked",
-    "match_started",
-  ];
+  // In strict mode, suppress seven_trap_set reminders so the feed stays purely factual.
+  const priorityOrder: GameEvent["type"][] = strictMode
+    ? [
+        "match_finished",
+        "fault_called",
+        "pile_burned",
+        "joker_dumped",
+        "blind_flip_failed",
+        "blind_flip_succeeded",
+        "player_escaped",
+        "player_skipped",
+        "direction_reversed",
+        "pile_picked_up",
+        "cards_played",
+        "swap_performed",
+        "setup_locked",
+        "match_started",
+      ]
+    : [
+        "match_finished",
+        "fault_called",
+        "pile_burned",
+        "joker_dumped",
+        "blind_flip_failed",
+        "blind_flip_succeeded",
+        "player_escaped",
+        "seven_trap_set",
+        "player_skipped",
+        "direction_reversed",
+        "pile_picked_up",
+        "cards_played",
+        "swap_performed",
+        "setup_locked",
+        "match_started",
+      ];
 
   let chosen: GameEvent | undefined;
   for (const kind of priorityOrder) {
@@ -81,12 +101,12 @@ export function formatLatestEventFeed(
       const count = chosen.cards.length;
       const sample = chosen.cards[0] ? formatCardShort(chosen.cards[0]) : "";
       const label = count > 1 ? `${count}× ${RANK_DISPLAY[chosen.cards[0]!.rank]}` : sample;
-      if (chosen.power === "reset") {
+      if (!strictMode && chosen.power === "reset") {
         return locale === "es"
           ? `${actor} jugó ${label} — ¡Pozo reseteado a 2!`
           : `${actor} played ${label} — Pile reset to 2!`;
       }
-      if (chosen.power === "glass") {
+      if (!strictMode && chosen.power === "glass") {
         return locale === "es"
           ? `${actor} jugó ${label} (Vidrio) — mantiene la carta debajo.`
           : `${actor} played ${label} (Glass) — copies the card beneath.`;
@@ -94,6 +114,24 @@ export function formatLatestEventFeed(
       return locale === "es"
         ? `${actor} jugó ${label}.`
         : `${actor} played ${label}.`;
+    }
+
+    case "fault_called": {
+      const caller = nameOf(chosen.caller_player_id);
+      const offender = nameOf(chosen.offender_player_id);
+      if (chosen.auto_audited) {
+        return locale === "es"
+          ? `¡No se sale con falta! ${offender} intentó escapar con carta ilegal y comió ${chosen.picked_count} cartas.`
+          : `Illegal finish! ${offender} tried escaping on a foul and ate ${chosen.picked_count} cards.`;
+      }
+      if (chosen.was_valid) {
+        return locale === "es"
+          ? `¡FALTA PILLADA! ${caller} descubrió a ${offender} — come ${chosen.picked_count} cartas.`
+          : `FAULT CAUGHT! ${caller} busted ${offender} — eats ${chosen.picked_count} cards.`;
+      }
+      return locale === "es"
+        ? `¡FALSA ALARMA! ${caller} reclamó una jugada válida y comió ${chosen.picked_count} cartas.`
+        : `FALSE CALL! ${caller} challenged a legal play and ate ${chosen.picked_count} cards.`;
     }
 
     case "pile_burned": {
@@ -167,6 +205,15 @@ export function resolveEventAudio(
         return {
           cue: e.loser_player_id === humanId ? "carecaca_loss" : "escape_win",
           intensity: 2,
+        };
+      case "fault_called":
+        return {
+          cue: e.was_valid ? "fault_caught" : "fault_false",
+          intensity: e.was_valid
+            ? e.caller_player_id === humanId && !e.auto_audited
+              ? 3
+              : 2
+            : 2,
         };
       case "pile_burned":
         return { cue: "burn_pile", intensity: e.reason === "four_of_a_kind" ? 4 : 2 };
