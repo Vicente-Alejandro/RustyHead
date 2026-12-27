@@ -402,4 +402,217 @@ mod tests {
         }
         assert_eq!(total_matches, 600);
     }
+
+    #[test]
+    fn strict_mode_allows_illegal_play_transfers_liability_and_handles_false_calls() {
+        let mut rules = HouseRules::from_preset(RulePreset::ChileanClassic);
+        rules.allow_pregame_swap = false;
+        rules.strict_mode = true;
+        let cfg = MatchConfig {
+            seed: 401,
+            rules,
+            seats: sample_seats(3, true),
+        };
+        let mut state = GameState::new(cfg).unwrap();
+        state.current_player_id = 0;
+        state.draw_pile.clear();
+        state.play_pile = vec![Card::standard(600, Rank::Nine, Suit::Clubs, 0)];
+        state.players[0].hand = vec![
+            Card::standard(601, Rank::Five, Suit::Spades, 0),
+            Card::standard(602, Rank::King, Suit::Hearts, 0),
+        ];
+        state.players[1].hand = vec![
+            Card::standard(603, Rank::Six, Suit::Diamonds, 0),
+            Card::standard(604, Rank::Queen, Suit::Clubs, 0),
+        ];
+        state.players[2].hand = vec![Card::standard(605, Rank::Four, Suit::Hearts, 0)];
+
+        // Human plays illegal 5♠ on 9♣ -> lands on pile, pending fault opens with offender=0, anchor=9.
+        state
+            .apply_action(GameAction::PlayCards {
+                player_id: 0,
+                card_ids: vec![601],
+            })
+            .unwrap();
+        assert_eq!(state.play_pile.len(), 2);
+        assert_eq!(state.pending_fault.as_ref().map(|f| f.offender_id), Some(0));
+
+        // Player 1 plays 6♦ on top of 5♠ (still < 9!) -> liability transfers to player 1!
+        state
+            .apply_action(GameAction::PlayCards {
+                player_id: 1,
+                card_ids: vec![603],
+            })
+            .unwrap();
+        assert_eq!(state.pending_fault.as_ref().map(|f| f.offender_id), Some(1));
+        assert_eq!(state.stats.human_bluffs_passed, 1);
+
+        // Human calls ¡Falta! -> player 1 (last offender!) eats all 3 cards, NOT player 0!
+        let p1_before = state.players[1].hand.len();
+        let events = state
+            .apply_action(GameAction::CallFault {
+                caller_player_id: 0,
+            })
+            .unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            GameEvent::FaultCalled {
+                caller_player_id: 0,
+                penalized_player_id: 1,
+                was_valid: true,
+                picked_count: 3,
+                auto_audited: false,
+                ..
+            }
+        )));
+        assert!(state.play_pile.is_empty());
+        assert!(state.pending_fault.is_none());
+        assert_eq!(state.players[1].hand.len(), p1_before + 3);
+        assert_eq!(state.stats.human_faults_called_valid, 1);
+
+        // Now player 2 plays LEGAL 4♥ on empty pile; human makes a FALSE call -> human eats the pile!
+        state.current_player_id = 2;
+        state
+            .apply_action(GameAction::PlayCards {
+                player_id: 2,
+                card_ids: vec![605],
+            })
+            .unwrap();
+        let h_before = state.players[0].hand.len();
+        let false_events = state
+            .apply_action(GameAction::CallFault {
+                caller_player_id: 0,
+            })
+            .unwrap();
+        assert!(false_events.iter().any(|e| matches!(
+            e,
+            GameEvent::FaultCalled {
+                caller_player_id: 0,
+                penalized_player_id: 0,
+                was_valid: false,
+                picked_count: 1,
+                auto_audited: false,
+                ..
+            }
+        )));
+        assert_eq!(state.players[0].hand.len(), h_before + 1);
+        assert_eq!(state.stats.human_faults_called_false, 1);
+    }
+
+    #[test]
+    fn strict_mode_auto_audits_illegal_last_card_and_clears_fault_on_legal_cover() {
+        let mut rules = HouseRules::from_preset(RulePreset::ChileanClassic);
+        rules.allow_pregame_swap = false;
+        rules.strict_mode = true;
+        let cfg = MatchConfig {
+            seed: 402,
+            rules,
+            seats: sample_seats(2, true),
+        };
+        let mut state = GameState::new(cfg).unwrap();
+        state.current_player_id = 0;
+        state.draw_pile.clear();
+        state.play_pile = vec![Card::standard(650, Rank::King, Suit::Diamonds, 0)];
+        state.players[0].hand = vec![Card::standard(651, Rank::Four, Suit::Spades, 0)];
+        state.players[0].face_up.clear();
+        state.players[0].face_down = [None, None, None];
+
+        // Trying to escape with illegal 4♠ on K♦ -> auto-audited, human eats pile and does NOT escape!
+        let events = state
+            .apply_action(GameAction::PlayCards {
+                player_id: 0,
+                card_ids: vec![651],
+            })
+            .unwrap();
+        assert_eq!(state.players[0].finish_rank, None);
+        assert_eq!(state.players[0].hand.len(), 2);
+        assert_eq!(state.phase, GamePhase::Playing);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            GameEvent::FaultCalled {
+                penalized_player_id: 0,
+                was_valid: true,
+                auto_audited: true,
+                ..
+            }
+        )));
+
+        // Legal cover clears prior pending fault ("pasó colada").
+        state.current_player_id = 0;
+        state.play_pile = vec![Card::standard(660, Rank::Nine, Suit::Spades, 0)];
+        state.players[0].hand = vec![
+            Card::standard(661, Rank::Five, Suit::Clubs, 0),
+            Card::standard(662, Rank::Ace, Suit::Hearts, 0),
+        ];
+        state.players[1].hand = vec![
+            Card::standard(663, Rank::Queen, Suit::Diamonds, 0),
+            Card::standard(664, Rank::Seven, Suit::Clubs, 0),
+        ];
+        state
+            .apply_action(GameAction::PlayCards {
+                player_id: 0,
+                card_ids: vec![661],
+            })
+            .unwrap();
+        assert!(state.pending_fault.is_some());
+        state
+            .apply_action(GameAction::PlayCards {
+                player_id: 1,
+                card_ids: vec![663],
+            })
+            .unwrap();
+        assert!(state.pending_fault.is_none());
+        assert_eq!(state.stats.human_bluffs_passed, 1);
+    }
+
+    #[test]
+    fn fuzz_300_strict_mode_matches_maintain_all_invariants() {
+        let presets = [
+            RulePreset::ChileanClassic,
+            RulePreset::InternationalPalace,
+            RulePreset::ChaosSobremesa,
+        ];
+
+        let mut total_matches = 0;
+        for preset in presets {
+            for player_count in 2..=6 {
+                for iteration in 0..20u64 {
+                    let seed = 90_000 + (player_count as u64) * 1000 + iteration;
+                    let mut rules = HouseRules::from_preset(preset);
+                    rules.strict_mode = true;
+                    let cfg = MatchConfig {
+                        seed,
+                        rules,
+                        seats: sample_seats(player_count, false),
+                    };
+                    let mut state = GameState::new(cfg).expect("strict match starts");
+                    state
+                        .simulate_to_finish()
+                        .expect("strict simulation completes");
+
+                    assert_eq!(state.phase, GamePhase::Finished);
+                    assert_eq!(state.finish_order.len(), player_count);
+
+                    let expected_deck = usize::from(state.rules.effective_deck_count(player_count))
+                        * if state.rules.joker_enabled { 54 } else { 52 };
+                    let remaining: usize =
+                        (0..player_count).map(|id| state.total_cards_of(id)).sum();
+                    assert_eq!(
+                        state.draw_pile.len()
+                            + state.play_pile.len()
+                            + state.burned_pile.len()
+                            + remaining,
+                        expected_deck,
+                        "card conservation violated in strict mode seed={seed}"
+                    );
+                    if state.play_pile.is_empty() {
+                        assert!(state.pending_fault.is_none());
+                        assert!(!state.lower_or_equal_active);
+                    }
+                    total_matches += 1;
+                }
+            }
+        }
+        assert_eq!(total_matches, 300);
+    }
 }
