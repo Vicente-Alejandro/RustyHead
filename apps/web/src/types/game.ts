@@ -57,6 +57,7 @@ export const HouseRulesSchema = z.object({
   four_of_a_kind_burns: z.boolean(),
   allow_pregame_swap: z.boolean(),
   deck_count: z.number().int().min(0).max(2),
+  strict_mode: z.boolean().default(false),
 });
 export type HouseRules = z.infer<typeof HouseRulesSchema>;
 
@@ -133,6 +134,7 @@ export const LegalMovesSummarySchema = z.object({
   playable_face_down_slots: z.array(z.number().int().min(0).max(2)),
   can_pick_up_pile: z.boolean(),
   must_pick_up: z.boolean(),
+  can_call_fault: z.boolean().default(false),
 });
 export type LegalMovesSummary = z.infer<typeof LegalMovesSummarySchema>;
 
@@ -147,6 +149,10 @@ export const MatchStatsSchema = z.object({
   human_blind_flips_failed: z.number().int().nonnegative(),
   human_combos_played: z.number().int().nonnegative(),
   human_pickups: z.number().int().nonnegative(),
+  human_faults_called_valid: z.number().int().nonnegative().default(0),
+  human_faults_called_false: z.number().int().nonnegative().default(0),
+  human_faults_caught: z.number().int().nonnegative().default(0),
+  human_bluffs_passed: z.number().int().nonnegative().default(0),
 });
 export type MatchStats = z.infer<typeof MatchStatsSchema>;
 
@@ -219,6 +225,15 @@ export const GameEventSchema = z.discriminatedUnion("type", [
     picked_count: z.number().int(),
   }),
   z.object({
+    type: z.literal("fault_called"),
+    caller_player_id: z.number().int(),
+    offender_player_id: z.number().int(),
+    penalized_player_id: z.number().int(),
+    was_valid: z.boolean(),
+    picked_count: z.number().int(),
+    auto_audited: z.boolean(),
+  }),
+  z.object({
     type: z.literal("player_escaped"),
     player_id: z.number().int(),
     finish_rank: z.number().int(),
@@ -275,6 +290,10 @@ export type GameAction =
   | {
       type: "pick_up_pile";
       player_id: number;
+    }
+  | {
+      type: "call_fault";
+      caller_player_id: number;
     };
 
 /** Strict discriminated union for async WASM engine initialization state. */
@@ -314,6 +333,7 @@ export function buildPresetRules(preset: RulePreset): HouseRules {
         four_of_a_kind_burns: true,
         allow_pregame_swap: true,
         deck_count: 0,
+        strict_mode: false,
       };
     case "international_palace":
       return {
@@ -326,6 +346,7 @@ export function buildPresetRules(preset: RulePreset): HouseRules {
         four_of_a_kind_burns: true,
         allow_pregame_swap: true,
         deck_count: 0,
+        strict_mode: false,
       };
     case "chaos_sobremesa":
       return {
@@ -338,6 +359,7 @@ export function buildPresetRules(preset: RulePreset): HouseRules {
         four_of_a_kind_burns: true,
         allow_pregame_swap: true,
         deck_count: 0,
+        strict_mode: false,
       };
   }
 }

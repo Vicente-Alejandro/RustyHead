@@ -97,6 +97,12 @@ export interface Dictionary {
     tableOptions: string;
     houseRules: string;
     dealMatch: string;
+    dealStrictMatch: string;
+    modeNormal: string;
+    modeStrict: string;
+    strictBonusBadge: string;
+    strictBrief: string;
+    normalBrief: string;
     seedLabel: string;
     randomSeed: string;
     botSpeed: string;
@@ -110,6 +116,8 @@ export interface Dictionary {
     botThinking: string;
     playSelected: (count: number) => string;
     pickUpPile: (count: number) => string;
+    callFault: string;
+    strictBadge: string;
     blindZoneHint: string;
     escapedBannerTitle: (rank: number) => string;
     escapedBannerSub: string;
@@ -190,6 +198,12 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       tableOptions: "Table Options",
       houseRules: "House Rules",
       dealMatch: "Deal Table",
+      dealStrictMatch: "Deal Strict",
+      modeNormal: "Normal",
+      modeStrict: "Strict",
+      strictBonusBadge: "+25% XP · Chips",
+      strictBrief: "No hints · Illegal plays stay live · Call Fault! to bust",
+      normalBrief: "Standard visual hints and legal-move protection",
       seedLabel: "Match Seed",
       randomSeed: "New Seed",
       botSpeed: "Bot Tempo",
@@ -203,6 +217,8 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       botThinking: "Playing...",
       playSelected: (n) => (n > 1 ? `Slam ${n}` : "Play"),
       pickUpPile: (n) => `Take (${n})`,
+      callFault: "Call Fault!",
+      strictBadge: "STRICT",
       blindZoneHint: "Flip a blind card",
       escapedBannerTitle: (rank) =>
         rank === 1 ? "1st Place — Clean Escape!" : `Finished #${rank} — You're Safe!`,
@@ -282,6 +298,12 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       tableOptions: "Opciones de Mesa",
       houseRules: "Reglas de Casa",
       dealMatch: "Repartir Mesa",
+      dealStrictMatch: "Repartir Estricto",
+      modeNormal: "Normal",
+      modeStrict: "Estricto",
+      strictBonusBadge: "+25% XP · Fichas",
+      strictBrief: "Sin pistas · Se permiten errores · Grita ¡Falta! para castigar",
+      normalBrief: "Indicadores de jugada legal y ayudas estándar",
       seedLabel: "Semilla",
       randomSeed: "Nueva Semilla",
       botSpeed: "Ritmo de Bots",
@@ -295,6 +317,8 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       botThinking: "Jugando...",
       playSelected: (n) => (n > 1 ? `Lanzar ${n}` : "Jugar"),
       pickUpPile: (n) => `Comer (${n})`,
+      callFault: "¡Falta!",
+      strictBadge: "ESTRICTO",
       blindZoneHint: "Voltea una boca abajo",
       escapedBannerTitle: (rank) =>
         rank === 1 ? "¡1° Lugar — Saliste Invicto!" : `Saliste #${rank} — ¡Te Salvaste!`,

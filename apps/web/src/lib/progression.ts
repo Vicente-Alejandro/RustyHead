@@ -276,6 +276,24 @@ export const ACHIEVEMENTS_CATALOG: AchievementDefinition[] = [
     xpReward: 200,
     chipReward: 120,
   },
+  {
+    id: "hawk_eye",
+    nameEn: "Hawk Eye",
+    nameEs: "Ojo de Halcón",
+    descEn: "Catch an opponent's illegal play with Call Fault in Strict Mode.",
+    descEs: "Pilla la jugada ilegal de un rival con ¡Falta! en Modo Estricto.",
+    xpReward: 160,
+    chipReward: 100,
+  },
+  {
+    id: "poker_face",
+    nameEn: "Poker Face",
+    nameEs: "Cara de Palo",
+    descEn: "Slip an illegal card past the table in Strict Mode without getting caught.",
+    descEs: "Cuela una carta ilegal en Modo Estricto sin que nadie te pille.",
+    xpReward: 140,
+    chipReward: 90,
+  },
 ];
 
 export const MatchHistoryEntrySchema = z.object({
@@ -484,9 +502,17 @@ export function settleCompletedMatch(
   xpGained += snapshot.stats.human_burns * 20;
   xpGained += snapshot.stats.human_combos_played * 12;
   xpGained += snapshot.stats.human_blind_flips_won * 18;
+  xpGained += snapshot.stats.human_faults_called_valid * 25;
   chipsGained += snapshot.stats.human_burns * 10;
   chipsGained += snapshot.stats.human_four_of_a_kind_burns * 25;
   chipsGained += snapshot.stats.human_joker_dumps * 12;
+  chipsGained += snapshot.stats.human_faults_called_valid * 15;
+
+  // Competitive +25% bonus for Strict Mode
+  if (snapshot.rules.strict_mode) {
+    xpGained = Math.round(xpGained * 1.25);
+    chipsGained = Math.round(chipsGained * 1.25);
+  }
 
   const nextStreak = wasCarecaca ? 0 : profile.currentStreak + 1;
   const nextBestStreak = Math.max(profile.bestStreak, nextStreak);
@@ -545,6 +571,8 @@ export function settleCompletedMatch(
   tryUnlock("streak_three", nextStreak >= 3);
   tryUnlock("streak_five", nextStreak >= 5);
   tryUnlock("veteran_ten", nextMatchesPlayed >= 10);
+  tryUnlock("hawk_eye", snapshot.stats.human_faults_called_valid >= 1);
+  tryUnlock("poker_face", snapshot.stats.human_bluffs_passed >= 1);
 
   const uniqueSuffix =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"

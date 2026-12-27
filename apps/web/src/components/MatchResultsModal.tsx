@@ -85,9 +85,17 @@ export function MatchResultsModal({
             </div>
           </div>
 
-          <span className="rounded-md border border-[rgba(212,168,87,0.25)] bg-[#120e0b] px-2 py-1 font-mono-tabular text-xs text-[#cbbda3]">
-            #{snapshot.seed}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {snapshot.rules.strict_mode ? (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#fb923c]/55 bg-[#321208] px-2 py-1 font-mono-tabular text-[11px] font-bold text-[#fed7aa]">
+                <Flame className="h-3 w-3 text-[#fb923c]" aria-hidden="true" />
+                {dict.table.strictBadge} +25%
+              </span>
+            ) : null}
+            <span className="rounded-md border border-[rgba(212,168,87,0.25)] bg-[#120e0b] px-2 py-1 font-mono-tabular text-xs text-[#cbbda3]">
+              #{snapshot.seed}
+            </span>
+          </div>
         </div>
 
         {/* XP + Brass Chips reward strip */}
@@ -199,6 +207,26 @@ export function MatchResultsModal({
             <p className="text-[11px] text-[#cbbda3]">{dict.results.turnsStat}</p>
           </div>
         </div>
+
+        {/* Optional Strict Mode breakdown pill strip */}
+        {snapshot.rules.strict_mode ? (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-3 rounded-lg border border-[#fb923c]/30 bg-[#1f120c] px-3 py-2 font-mono-tabular text-xs text-[#fed7aa]">
+            <span>
+              {locale === "es" ? "Faltas pilladas:" : "Faults caught:"}{" "}
+              <strong>{snapshot.stats.human_faults_called_valid}</strong>
+            </span>
+            <span className="text-[#fb923c]/40">·</span>
+            <span>
+              {locale === "es" ? "Cartas coladas:" : "Bluffs passed:"}{" "}
+              <strong>{snapshot.stats.human_bluffs_passed}</strong>
+            </span>
+            <span className="text-[#fb923c]/40">·</span>
+            <span>
+              {locale === "es" ? "Falsas alarmas:" : "False calls:"}{" "}
+              <strong>{snapshot.stats.human_faults_called_false}</strong>
+            </span>
+          </div>
+        ) : null}
 
         {/* Newly unlocked badges / contracts */}
         {settlement.newlyUnlockedAchievements.length > 0 ? (

@@ -179,8 +179,23 @@ export default function RulesPage() {
         </div>
       </section>
 
+      {/* Competitive / Strict Mode Rules */}
+      <section className="mt-10 rounded-xl border border-[#fb923c]/35 bg-[#20120c] p-5">
+        <h2 className="flex items-center gap-2 font-display text-xl font-bold text-[#ffedd5]">
+          <Flame className="h-5 w-5 text-[#fb923c]" aria-hidden="true" />
+          {locale === "es"
+            ? "Modo Estricto / Competitivo (+25% XP y Fichas)"
+            : "Strict / Competitive Mode (+25% XP & Chips)"}
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-[#e6dac3]">
+          {locale === "es"
+            ? "Elimina todas las ayudas de mesa (sin cartas oscurecidas ni indicadores de ≥ / ≤7 / 3 de 4) y permite lanzar cartas ilegales como en una sobremesa real. Si detectas que un rival tiró una carta inválida, presiona ¡Falta! (tecla F) antes de que alguien la tape para que coma todo el pozo — si otro jugador también se equivoca encima, come el último en equivocarse. Cuidado: una falsa alarma sobre una jugada válida te hace comer el pozo a ti."
+            : "Removes every table aid (no dimmed cards or ≥ / ≤7 / 3-of-4 hints) and lets anyone drop illegal cards just like a real card club. Spot an opponent's foul and hit Call Fault! (key F) before someone covers it to force them to eat the pile — if another player also errs on top, the last offender eats the pile. Beware: a false alarm on a legal play makes you eat the pile."}
+        </p>
+      </section>
+
       {/* Keyboard Controls */}
-      <section className="mt-10 rounded-xl border border-[rgba(212,168,87,0.2)] bg-[#18120e] p-5">
+      <section className="mt-6 rounded-xl border border-[rgba(212,168,87,0.2)] bg-[#18120e] p-5">
         <h2 className="flex items-center gap-2 font-display text-xl font-bold text-[#f4efe4]">
           <Keyboard className="h-5 w-5 text-[#d4a857]" aria-hidden="true" />
           {locale === "es" ? "Atajos de Teclado" : "Keyboard Controls"}
@@ -197,6 +212,12 @@ export default function RulesPage() {
               P
             </kbd>{" "}
             — {locale === "es" ? "Comer el pozo" : "Take discard pile"}
+          </div>
+          <div className="whitespace-nowrap">
+            <kbd className="font-mono-tabular rounded border border-[#fb923c]/45 bg-[#200d07] px-2 py-0.5 text-xs text-[#fed7aa]">
+              F
+            </kbd>{" "}
+            — {locale === "es" ? "Gritar ¡Falta! (Estricto)" : "Call Fault! (Strict)"}
           </div>
           <div className="whitespace-nowrap">
             <kbd className="font-mono-tabular rounded border border-[#d4a857]/40 bg-[#120e0b] px-2 py-0.5 text-xs text-[#f4efe4]">
