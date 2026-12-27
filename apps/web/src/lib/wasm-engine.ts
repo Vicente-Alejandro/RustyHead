@@ -25,6 +25,9 @@ interface RustyHeadWasmModule {
 
 let modulePromise: Promise<RustyHeadWasmModule> | null = null;
 
+/** Cache-busting asset tag bumped whenever `rustyhead-wasm` ABI or rules change. */
+const WASM_ASSET_VERSION = "0.2.0-strict";
+
 /**
  * Loads the compiled `rustyhead-wasm` module directly from `/wasm/rustyhead_wasm.js`.
  *
@@ -38,8 +41,8 @@ export async function loadRustyHeadWasm(): Promise<RustyHeadWasmModule> {
 
   if (!modulePromise) {
     modulePromise = (async () => {
-      const wasmJsUrl = `${window.location.origin}/wasm/rustyhead_wasm.js`;
-      const wasmBinUrl = `${window.location.origin}/wasm/rustyhead_wasm_bg.wasm`;
+      const wasmJsUrl = `${window.location.origin}/wasm/rustyhead_wasm.js?v=${WASM_ASSET_VERSION}`;
+      const wasmBinUrl = `${window.location.origin}/wasm/rustyhead_wasm_bg.wasm?v=${WASM_ASSET_VERSION}`;
 
       // Use webpackIgnore to prevent static bundler resolution of public assets.
       const wasmModule = (await import(
@@ -78,6 +81,11 @@ export class RustyHeadSession {
     const session = new RustyHeadSession(handle);
     try {
       const snapshot = session.snapshot(true);
+      if (config.rules.strict_mode && !snapshot.rules.strict_mode) {
+        throw new Error(
+          "Stale engine binary detected while starting Strict Mode. Please refresh the page.",
+        );
+      }
       return {
         session,
         snapshot,
