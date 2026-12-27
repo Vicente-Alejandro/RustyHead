@@ -107,6 +107,39 @@ export interface Dictionary {
     randomSeed: string;
     botSpeed: string;
     speeds: { relaxed: string; crisp: string; turbo: string };
+    tabSolo: string;
+    tabOnline: string;
+    nicknameLabel: string;
+    hostRoomCta: string;
+    joinCodePlaceholder: string;
+    joinRoomCta: string;
+    publicTables: string;
+    noPublicTables: string;
+    onlineUnavailable: string;
+    refreshRooms: string;
+  };
+  online: {
+    waitingTitle: string;
+    publicWaitingTitle: string;
+    roomCode: string;
+    copyInvite: string;
+    copiedInvite: string;
+    fillWithBots: string;
+    publicTable: string;
+    privateTable: string;
+    readyLabel: string;
+    notReadyLabel: string;
+    markReady: string;
+    unmarkReady: string;
+    hostBadge: string;
+    botBadge: string;
+    openSeat: string;
+    reconnectingBanner: string;
+    botTakeoverBadge: string;
+    leaveRoom: string;
+    returnToRoom: string;
+    rematchVoteLabel: (votes: number, needed: number) => string;
+    waitingSwapPeers: string;
   };
   table: {
     swapHeadline: string;
@@ -208,6 +241,39 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       randomSeed: "New Seed",
       botSpeed: "Bot Tempo",
       speeds: { relaxed: "Relaxed", crisp: "Crisp", turbo: "Turbo" },
+      tabSolo: "Solo vs Bots",
+      tabOnline: "Online Table",
+      nicknameLabel: "Nickname",
+      hostRoomCta: "Host Private Table",
+      joinCodePlaceholder: "CODE",
+      joinRoomCta: "Join",
+      publicTables: "Public Tables",
+      noPublicTables: "No open public tables right now — host one above.",
+      onlineUnavailable: "Online tables are currently offline — Solo vs Bots is ready immediately.",
+      refreshRooms: "Refresh",
+    },
+    online: {
+      waitingTitle: "Private Table Lobby",
+      publicWaitingTitle: "Public Table Lobby",
+      roomCode: "Table Code",
+      copyInvite: "Copy Invite Link",
+      copiedInvite: "Invite Copied",
+      fillWithBots: "Fill empty seats with Bots",
+      publicTable: "Public",
+      privateTable: "Private",
+      readyLabel: "Ready",
+      notReadyLabel: "Waiting",
+      markReady: "Mark Ready",
+      unmarkReady: "Not Ready",
+      hostBadge: "Host",
+      botBadge: "Bot",
+      openSeat: "Open Seat",
+      reconnectingBanner: "Reconnecting to table...",
+      botTakeoverBadge: "Bot Sub",
+      leaveRoom: "Leave Table",
+      returnToRoom: "Back to Room",
+      rematchVoteLabel: (v, n) => `Rematch (${v}/${n})`,
+      waitingSwapPeers: "Waiting for other players to lock setup...",
     },
     table: {
       swapHeadline: "Pre-Match Swap",
@@ -308,6 +374,39 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       randomSeed: "Nueva Semilla",
       botSpeed: "Ritmo de Bots",
       speeds: { relaxed: "Relajado", crisp: "Ágil", turbo: "Turbo" },
+      tabSolo: "Solo vs Bots",
+      tabOnline: "Mesa Online",
+      nicknameLabel: "Apodo",
+      hostRoomCta: "Crear Mesa Privada",
+      joinCodePlaceholder: "CÓDIGO",
+      joinRoomCta: "Entrar",
+      publicTables: "Mesas Públicas",
+      noPublicTables: "No hay mesas públicas abiertas — crea una arriba.",
+      onlineUnavailable: "Las mesas online no están disponibles ahora — Solo vs Bots funciona al instante.",
+      refreshRooms: "Actualizar",
+    },
+    online: {
+      waitingTitle: "Sala Privada",
+      publicWaitingTitle: "Mesa Pública",
+      roomCode: "Código",
+      copyInvite: "Copiar Link",
+      copiedInvite: "Link Copiado",
+      fillWithBots: "Rellenar cupos con Bots",
+      publicTable: "Pública",
+      privateTable: "Privada",
+      readyLabel: "Listo",
+      notReadyLabel: "Esperando",
+      markReady: "Estoy Listo",
+      unmarkReady: "Cancelar Listo",
+      hostBadge: "Host",
+      botBadge: "Bot",
+      openSeat: "Asiento Libre",
+      reconnectingBanner: "Reconectando a la mesa...",
+      botTakeoverBadge: "Bot Suplente",
+      leaveRoom: "Salir de Mesa",
+      returnToRoom: "Volver a Sala",
+      rematchVoteLabel: (v, n) => `Revancha (${v}/${n})`,
+      waitingSwapPeers: "Esperando a que los demás bloqueen su cambio...",
     },
     table: {
       swapHeadline: "Cambio Inicial",
