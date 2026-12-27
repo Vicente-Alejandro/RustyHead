@@ -106,6 +106,24 @@ pub struct MatchStats {
     pub human_blind_flips_failed: u32,
     pub human_combos_played: u32,
     pub human_pickups: u32,
+    #[serde(default)]
+    pub human_faults_called_valid: u32,
+    #[serde(default)]
+    pub human_faults_called_false: u32,
+    #[serde(default)]
+    pub human_faults_caught: u32,
+    #[serde(default)]
+    pub human_bluffs_passed: u32,
+}
+
+/// Authoritative hidden fault chain tracked in `strict_mode` (never serialized to UI snapshots).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingFault {
+    pub offender_id: usize,
+    pub played_rank: Rank,
+    pub anchor_mode: ConstraintMode,
+    pub anchor_rank: Option<Rank>,
+    pub prior_direction: TurnDirection,
 }
 
 /// Exhaustive set of commands accepted by the game engine.
@@ -129,6 +147,8 @@ pub enum GameAction {
     PlayFaceDown { player_id: usize, slot_index: usize },
     /// Voluntarily or forcibly picks up the entire discard pile into hand.
     PickUpPile { player_id: usize },
+    /// Challenges the most recent play on the pile in `strict_mode` ("¡Falta!").
+    CallFault { caller_player_id: usize },
 }
 
 /// Structured domain events emitted by state transitions for UI animations, SFX, and turn feed.
@@ -190,6 +210,14 @@ pub enum GameEvent {
         card: Card,
         picked_count: usize,
     },
+    FaultCalled {
+        caller_player_id: usize,
+        offender_player_id: usize,
+        penalized_player_id: usize,
+        was_valid: bool,
+        picked_count: usize,
+        auto_audited: bool,
+    },
     PlayerEscaped {
         player_id: usize,
         finish_rank: usize,
@@ -239,6 +267,10 @@ pub enum EngineError {
     PickupDisallowedInFaceDown,
     #[error("player {0} has already locked pre-match setup")]
     SwapAlreadyLocked(usize),
+    #[error("fault challenges are only allowed in strict mode")]
+    StrictModeDisabled,
+    #[error("there is no opponent play on the pile to challenge")]
+    NothingToChallenge,
     #[error("simulation exceeded safety turn limit without finishing")]
     SimulationStepLimitExceeded,
 }
@@ -260,6 +292,12 @@ pub struct GameState {
     pub stats: MatchStats,
     pub rng: DeterministicRng,
     pub recent_events: Vec<GameEvent>,
+    /// Player who made the most recent play currently resting on `play_pile`.
+    #[serde(default)]
+    pub last_play_actor: Option<usize>,
+    /// Live uncalled fault chain in `strict_mode` (never leaked into `GameSnapshot`).
+    #[serde(default)]
+    pub pending_fault: Option<PendingFault>,
 }
 
 /// Public snapshot serialized across the WASM/JSON boundary to the frontend.
@@ -321,6 +359,9 @@ pub struct LegalMovesSummary {
     pub playable_face_down_slots: Vec<usize>,
     pub can_pick_up_pile: bool,
     pub must_pick_up: bool,
+    /// True in `strict_mode` whenever the human may challenge the latest opponent play on the pile (never spoils legality).
+    #[serde(default)]
+    pub can_call_fault: bool,
 }
 
 impl GameState {
@@ -406,6 +447,8 @@ impl GameState {
                 player_count,
                 deck_count,
             }],
+            last_play_actor: None,
+            pending_fault: None,
         };
 
         if state.phase == GamePhase::Playing {
@@ -478,7 +521,7 @@ impl GameState {
         count
     }
 
-    /// Evaluates whether `rank` is legally playable on the current discard pile.
+    /// Evaluates whether `rank` is legally playable on the visible surface discard pile.
     pub fn is_rank_playable(&self, rank: Rank) -> bool {
         if self.rules.is_always_playable(rank) {
             return true;
@@ -493,6 +536,49 @@ impl GameState {
         }
 
         rank.value() >= effective_rank.value()
+    }
+
+    /// Evaluates whether `rank` satisfies the true authoritative constraint (anchoring past uncalled faults).
+    pub fn is_rank_playable_against_true_constraint(&self, rank: Rank) -> bool {
+        if self.rules.is_always_playable(rank) {
+            return true;
+        }
+        if let Some(fault) = &self.pending_fault {
+            return match fault.anchor_mode {
+                ConstraintMode::Any => true,
+                ConstraintMode::AtMostSeven => rank.value() <= Rank::Seven.value(),
+                ConstraintMode::AtLeast => fault
+                    .anchor_rank
+                    .is_none_or(|anchor| rank.value() >= anchor.value()),
+            };
+        }
+        self.is_rank_playable(rank)
+    }
+
+    /// Computes the current visible surface constraint `(mode, effective_rank)`.
+    fn current_surface_constraint(&self) -> (ConstraintMode, Option<Rank>) {
+        let effective_rank = self.effective_top_rank();
+        let mode = if effective_rank.is_none() {
+            ConstraintMode::Any
+        } else if self.lower_or_equal_active && self.rules.seven_forces_lower {
+            ConstraintMode::AtMostSeven
+        } else {
+            ConstraintMode::AtLeast
+        };
+        (mode, effective_rank)
+    }
+
+    /// Clears a live fault when forgiven/covered without being caught, crediting human bluff stats.
+    fn clear_forgiven_fault(&mut self) {
+        if let Some(prev_fault) = self.pending_fault.take() {
+            if self
+                .players
+                .get(prev_fault.offender_id)
+                .is_some_and(|p| p.is_human)
+            {
+                self.stats.human_bluffs_passed += 1;
+            }
+        }
     }
 
     /// Returns active (non-escaped) player IDs in seat index order.
@@ -676,9 +762,14 @@ impl GameState {
                 if selected_cards.iter().any(|c| c.rank != rank) {
                     return Err(EngineError::MismatchedRanks);
                 }
-                if !self.is_rank_playable(rank) {
+
+                let is_legal = self.is_rank_playable_against_true_constraint(rank);
+                if !self.rules.strict_mode && !is_legal {
                     return Err(EngineError::IllegalPlay(rank));
                 }
+
+                // Capture pre-play surface anchor before mutating pile or hand.
+                let (surface_mode, surface_rank) = self.current_surface_constraint();
 
                 // Remove cards from the active zone.
                 {
@@ -695,7 +786,87 @@ impl GameState {
                     self.stats.human_combos_played += 1;
                 }
 
-                self.resolve_played_cards(player_id, selected_cards, zone, &mut events);
+                if self.rules.strict_mode && !is_legal {
+                    // Auto-audit illegal attempts to escape on 0 remaining cards (no cheating out of the match!).
+                    let would_empty_all = self.total_cards_of(player_id) == 0
+                        && (zone != ActiveZone::Hand || self.draw_pile.is_empty());
+
+                    if would_empty_all {
+                        self.stats.total_turns += 1;
+                        let power = self.rules.power_of(rank);
+                        events.push(GameEvent::CardsPlayed {
+                            player_id,
+                            cards: selected_cards.clone(),
+                            from_zone: zone,
+                            power,
+                        });
+                        if let Some(prev_fault) = self.pending_fault.take() {
+                            self.direction = prev_fault.prior_direction;
+                        }
+                        self.play_pile.extend(selected_cards);
+                        let picked_count = self.play_pile.len();
+                        let mut picked = std::mem::take(&mut self.play_pile);
+                        let player = &mut self.players[player_id];
+                        player.hand.append(&mut picked);
+                        sort_cards(&mut player.hand);
+                        self.lower_or_equal_active = false;
+                        self.last_play_actor = None;
+
+                        if player.is_human {
+                            self.stats.human_faults_caught += 1;
+                            self.stats.human_pickups += 1;
+                        }
+
+                        events.push(GameEvent::FaultCalled {
+                            caller_player_id: player_id,
+                            offender_player_id: player_id,
+                            penalized_player_id: player_id,
+                            was_valid: true,
+                            picked_count,
+                            auto_audited: true,
+                        });
+
+                        if let Some(next_id) = self.next_active_player_from(player_id, 1) {
+                            self.current_player_id = next_id;
+                        }
+                    } else {
+                        // Open new fault or transfer liability onto the latest offender ("come el último en equivocarse").
+                        if let Some(mut existing) = self.pending_fault.take() {
+                            if existing.offender_id != player_id
+                                && self
+                                    .players
+                                    .get(existing.offender_id)
+                                    .is_some_and(|p| p.is_human)
+                            {
+                                self.stats.human_bluffs_passed += 1;
+                            }
+                            existing.offender_id = player_id;
+                            existing.played_rank = rank;
+                            self.pending_fault = Some(existing);
+                        } else {
+                            self.pending_fault = Some(PendingFault {
+                                offender_id: player_id,
+                                played_rank: rank,
+                                anchor_mode: surface_mode,
+                                anchor_rank: surface_rank,
+                                prior_direction: self.direction,
+                            });
+                        }
+
+                        self.resolve_played_cards(
+                            player_id,
+                            selected_cards,
+                            zone,
+                            false,
+                            &mut events,
+                        );
+                    }
+                } else {
+                    if self.rules.strict_mode {
+                        self.clear_forgiven_fault();
+                    }
+                    self.resolve_played_cards(player_id, selected_cards, zone, true, &mut events);
+                }
             }
 
             GameAction::PlayFaceDown {
@@ -714,7 +885,10 @@ impl GameState {
                     .take()
                     .ok_or(EngineError::InvalidFaceDownSlot(slot_index))?;
 
-                if self.is_rank_playable(card.rank) {
+                if self.is_rank_playable_against_true_constraint(card.rank) {
+                    if self.rules.strict_mode {
+                        self.clear_forgiven_fault();
+                    }
                     if self.players[player_id].is_human {
                         self.stats.human_blind_flips_won += 1;
                     }
@@ -727,10 +901,13 @@ impl GameState {
                         player_id,
                         vec![card],
                         ActiveZone::FaceDown,
+                        true,
                         &mut events,
                     );
                 } else {
                     self.stats.total_turns += 1;
+                    self.pending_fault = None;
+                    self.last_play_actor = None;
                     self.play_pile.push(card);
                     let picked_count = self.play_pile.len();
                     let mut picked = std::mem::take(&mut self.play_pile);
@@ -768,6 +945,10 @@ impl GameState {
                 }
 
                 self.stats.total_turns += 1;
+                if self.rules.strict_mode {
+                    self.clear_forgiven_fault();
+                }
+                self.last_play_actor = None;
                 let picked_count = self.play_pile.len();
                 let mut picked = std::mem::take(&mut self.play_pile);
                 let player = &mut self.players[player_id];
@@ -786,6 +967,89 @@ impl GameState {
 
                 if let Some(next_id) = self.next_active_player_from(player_id, 1) {
                     self.current_player_id = next_id;
+                }
+            }
+
+            GameAction::CallFault { caller_player_id } => {
+                if !self.rules.strict_mode {
+                    return Err(EngineError::StrictModeDisabled);
+                }
+                if self.phase != GamePhase::Playing {
+                    return Err(EngineError::WrongPhase(self.phase));
+                }
+                if caller_player_id >= self.players.len() {
+                    return Err(EngineError::UnknownPlayer(caller_player_id));
+                }
+                if self.players[caller_player_id].finish_rank.is_some() {
+                    return Err(EngineError::NothingToChallenge);
+                }
+                let Some(last_actor) = self.last_play_actor else {
+                    return Err(EngineError::NothingToChallenge);
+                };
+                if self.play_pile.is_empty() || last_actor == caller_player_id {
+                    return Err(EngineError::NothingToChallenge);
+                }
+
+                self.stats.total_turns += 1;
+                let picked_count = self.play_pile.len();
+                let mut picked = std::mem::take(&mut self.play_pile);
+                self.lower_or_equal_active = false;
+                self.last_play_actor = None;
+
+                if let Some(fault) = self.pending_fault.take() {
+                    // Valid catch: offender eats the entire pile and illegal direction reversals are undone.
+                    let offender_id = fault.offender_id;
+                    self.direction = fault.prior_direction;
+                    let offender = &mut self.players[offender_id];
+                    offender.hand.append(&mut picked);
+                    sort_cards(&mut offender.hand);
+
+                    if self.players[caller_player_id].is_human {
+                        self.stats.human_faults_called_valid += 1;
+                    }
+                    if self.players[offender_id].is_human {
+                        self.stats.human_faults_caught += 1;
+                        self.stats.human_pickups += 1;
+                    }
+
+                    events.push(GameEvent::FaultCalled {
+                        caller_player_id,
+                        offender_player_id: offender_id,
+                        penalized_player_id: offender_id,
+                        was_valid: true,
+                        picked_count,
+                        auto_audited: false,
+                    });
+
+                    if let Some(next_id) = self.next_active_player_from(offender_id, 1) {
+                        self.current_player_id = next_id;
+                    }
+                } else {
+                    // Mirror penalty: false alarm forces the caller to eat the discard pile!
+                    let caller = &mut self.players[caller_player_id];
+                    caller.hand.append(&mut picked);
+                    sort_cards(&mut caller.hand);
+
+                    if caller.is_human {
+                        self.stats.human_faults_called_false += 1;
+                        self.stats.human_pickups += 1;
+                    }
+
+                    events.push(GameEvent::FaultCalled {
+                        caller_player_id,
+                        offender_player_id: last_actor,
+                        penalized_player_id: caller_player_id,
+                        was_valid: false,
+                        picked_count,
+                        auto_audited: false,
+                    });
+
+                    // If caller called falsely on their own turn, advance turn (identical to picking up pile).
+                    if self.current_player_id == caller_player_id {
+                        if let Some(next_id) = self.next_active_player_from(caller_player_id, 1) {
+                            self.current_player_id = next_id;
+                        }
+                    }
                 }
             }
         }
@@ -813,6 +1077,7 @@ impl GameState {
         player_id: usize,
         cards: Vec<Card>,
         from_zone: ActiveZone,
+        allow_four_of_a_kind_burn: bool,
         events: &mut Vec<GameEvent>,
     ) {
         self.stats.total_turns += 1;
@@ -880,13 +1145,16 @@ impl GameState {
             // Joker itself burns out of the game and resets constraints.
             self.burned_pile.extend(cards);
             self.lower_or_equal_active = false;
+            self.last_play_actor = None;
+            self.pending_fault = None;
         } else {
             // Place played cards onto the discard pile.
             self.play_pile.extend(cards);
 
-            // Four-of-a-kind check takes precedence over normal effects.
-            let is_four_of_a_kind =
-                self.rules.four_of_a_kind_burns && self.consecutive_top_rank_count() >= 4;
+            // Four-of-a-kind check takes precedence over normal effects (suppressed on illegal plays to preserve evidence).
+            let is_four_of_a_kind = allow_four_of_a_kind_burn
+                && self.rules.four_of_a_kind_burns
+                && self.consecutive_top_rank_count() >= 4;
 
             if rank == Rank::Ten || is_four_of_a_kind {
                 let reason = if rank == Rank::Ten {
@@ -897,6 +1165,8 @@ impl GameState {
                 let burned_cards = self.play_pile.len();
                 self.burned_pile.append(&mut self.play_pile);
                 self.lower_or_equal_active = false;
+                self.last_play_actor = None;
+                self.pending_fault = None;
                 self.stats.piles_burned_total += 1;
                 if is_human {
                     self.stats.human_burns += 1;
@@ -971,6 +1241,7 @@ impl GameState {
                         self.lower_or_equal_active = false;
                     }
                 }
+                self.last_play_actor = Some(player_id);
             }
         }
 
@@ -1164,10 +1435,18 @@ impl GameState {
         };
 
         let active_zone = self.active_zone_of(hid);
+        let human_escaped = self.players[hid].finish_rank.is_some();
+        let can_call_fault = self.rules.strict_mode
+            && self.phase == GamePhase::Playing
+            && !human_escaped
+            && !self.play_pile.is_empty()
+            && self.last_play_actor.is_some_and(|actor| actor != hid);
+
         if self.phase != GamePhase::Playing || self.current_player_id != hid {
             return LegalMovesSummary {
                 is_human_turn: false,
                 active_zone: Some(active_zone),
+                can_call_fault,
                 ..LegalMovesSummary::default()
             };
         }
@@ -1175,14 +1454,18 @@ impl GameState {
         let p = &self.players[hid];
         match active_zone {
             ActiveZone::Hand => {
-                let playable_card_ids: Vec<u16> = p
-                    .hand
-                    .iter()
-                    .filter(|c| self.is_rank_playable(c.rank))
-                    .map(|c| c.id)
-                    .collect();
+                let playable_card_ids: Vec<u16> = if self.rules.strict_mode {
+                    p.hand.iter().map(|c| c.id).collect()
+                } else {
+                    p.hand
+                        .iter()
+                        .filter(|c| self.is_rank_playable(c.rank))
+                        .map(|c| c.id)
+                        .collect()
+                };
                 let can_pick_up_pile = !self.play_pile.is_empty();
-                let must_pick_up = playable_card_ids.is_empty() && can_pick_up_pile;
+                let must_pick_up =
+                    !self.rules.strict_mode && playable_card_ids.is_empty() && can_pick_up_pile;
                 LegalMovesSummary {
                     is_human_turn: true,
                     active_zone: Some(ActiveZone::Hand),
@@ -1190,17 +1473,22 @@ impl GameState {
                     playable_face_down_slots: Vec::new(),
                     can_pick_up_pile,
                     must_pick_up,
+                    can_call_fault,
                 }
             }
             ActiveZone::FaceUp => {
-                let playable_card_ids: Vec<u16> = p
-                    .face_up
-                    .iter()
-                    .filter(|c| self.is_rank_playable(c.rank))
-                    .map(|c| c.id)
-                    .collect();
+                let playable_card_ids: Vec<u16> = if self.rules.strict_mode {
+                    p.face_up.iter().map(|c| c.id).collect()
+                } else {
+                    p.face_up
+                        .iter()
+                        .filter(|c| self.is_rank_playable(c.rank))
+                        .map(|c| c.id)
+                        .collect()
+                };
                 let can_pick_up_pile = !self.play_pile.is_empty();
-                let must_pick_up = playable_card_ids.is_empty() && can_pick_up_pile;
+                let must_pick_up =
+                    !self.rules.strict_mode && playable_card_ids.is_empty() && can_pick_up_pile;
                 LegalMovesSummary {
                     is_human_turn: true,
                     active_zone: Some(ActiveZone::FaceUp),
@@ -1208,6 +1496,7 @@ impl GameState {
                     playable_face_down_slots: Vec::new(),
                     can_pick_up_pile,
                     must_pick_up,
+                    can_call_fault,
                 }
             }
             ActiveZone::FaceDown => {
@@ -1224,11 +1513,13 @@ impl GameState {
                     playable_face_down_slots,
                     can_pick_up_pile: false,
                     must_pick_up: false,
+                    can_call_fault,
                 }
             }
             ActiveZone::Escaped => LegalMovesSummary {
                 is_human_turn: false,
                 active_zone: Some(ActiveZone::Escaped),
+                can_call_fault: false,
                 ..LegalMovesSummary::default()
             },
         }

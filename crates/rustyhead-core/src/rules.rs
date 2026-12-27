@@ -35,6 +35,9 @@ pub struct HouseRules {
     pub allow_pregame_swap: bool,
     /// Number of 52-card decks (`0` auto-scales: 1 deck for 2–4 players, 2 decks for 5–6 players).
     pub deck_count: u8,
+    /// Competitive zero-aid mode: illegal plays are permitted and remain live until challenged (`CallFault`) or covered.
+    #[serde(default)]
+    pub strict_mode: bool,
 }
 
 impl Default for HouseRules {
@@ -57,6 +60,7 @@ impl HouseRules {
                 four_of_a_kind_burns: true,
                 allow_pregame_swap: true,
                 deck_count: 0,
+                strict_mode: false,
             },
             RulePreset::InternationalPalace => Self {
                 preset,
@@ -68,6 +72,7 @@ impl HouseRules {
                 four_of_a_kind_burns: true,
                 allow_pregame_swap: true,
                 deck_count: 0,
+                strict_mode: false,
             },
             RulePreset::ChaosSobremesa => Self {
                 preset,
@@ -79,6 +84,7 @@ impl HouseRules {
                 four_of_a_kind_burns: true,
                 allow_pregame_swap: true,
                 deck_count: 0,
+                strict_mode: false,
             },
         }
     }

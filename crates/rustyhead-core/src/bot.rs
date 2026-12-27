@@ -1,7 +1,7 @@
 //! AI bot archetypes and tactical decision heuristics for RustyHead.
 
 use crate::card::{Card, Rank};
-use crate::engine::{ActiveZone, GameAction, GameState};
+use crate::engine::{ActiveZone, ConstraintMode, GameAction, GameState};
 use crate::rules::HouseRules;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -99,11 +99,80 @@ pub fn optimize_bot_face_up(
     *face_up = best_face_up;
 }
 
+/// Deterministic SplitMix64 percentage roll in `0..100` for pure bot decision variance.
+fn det_roll_pct(seed: u64, turns: u32, salt: u64) -> u8 {
+    let mut z = seed
+        .wrapping_add((turns as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        .wrapping_add(salt.wrapping_mul(0xBF58_476D_1CE4_E5B9));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z % 100) as u8
+}
+
 /// Selects the next deterministic action for the active AI bot.
 pub fn choose_bot_action(state: &GameState, player_id: usize) -> GameAction {
     let player = &state.players[player_id];
     let profile = player.bot_profile.unwrap_or(BotProfile::Shark);
     let zone = state.active_zone_of(player_id);
+
+    // Strict Mode: calibrated single-roll vigilance check when an uncalled opponent fault rests on the pile.
+    if state.rules.strict_mode && zone != ActiveZone::Escaped && !state.play_pile.is_empty() {
+        if let Some(fault) = &state.pending_fault {
+            if fault.offender_id != player_id
+                && state
+                    .last_play_actor
+                    .is_some_and(|actor| actor != player_id)
+            {
+                let catch_pct: u8 = if state.stats.total_turns >= 100 {
+                    100
+                } else {
+                    let base: i32 = match fault.anchor_mode {
+                        ConstraintMode::AtMostSeven => 46,
+                        ConstraintMode::AtLeast => {
+                            let gap = fault
+                                .anchor_rank
+                                .map(|a| a.value().saturating_sub(fault.played_rank.value()))
+                                .unwrap_or(2);
+                            if gap >= 4 {
+                                72
+                            } else {
+                                54
+                            }
+                        }
+                        ConstraintMode::Any => 45,
+                    };
+                    let profile_mod: i32 = match profile {
+                        BotProfile::Grandmaster => 14,
+                        BotProfile::Shark => 6,
+                        BotProfile::Turtle => 2,
+                        BotProfile::Gambler => -10,
+                        BotProfile::Chaos => -14,
+                    };
+                    let watching_bots = state
+                        .players
+                        .iter()
+                        .filter(|p| {
+                            !p.is_human && p.finish_rank.is_none() && p.id != fault.offender_id
+                        })
+                        .count();
+                    let crowd_bonus = ((watching_bots.saturating_sub(1) as i32) * 4).min(12);
+                    (base + profile_mod + crowd_bonus).clamp(25, 85) as u8
+                };
+
+                let roll = det_roll_pct(
+                    state.seed,
+                    state.stats.total_turns,
+                    (player_id as u64) * 31 + 17,
+                );
+                if roll < catch_pct {
+                    return GameAction::CallFault {
+                        caller_player_id: player_id,
+                    };
+                }
+            }
+        }
+    }
 
     match zone {
         ActiveZone::Escaped => GameAction::PickUpPile { player_id },
@@ -135,6 +204,38 @@ pub fn choose_bot_action(state: &GameState, player_id: usize) -> GameAction {
             }
 
             if groups.is_empty() {
+                // Strict Mode: trapped bots occasionally slip an illegal card onto the pile
+                // (decays to 0% after turn 100 or <= 2 cards so matches always converge cleanly).
+                if state.rules.strict_mode
+                    && !state.play_pile.is_empty()
+                    && state.stats.total_turns < 100
+                    && state.total_cards_of(player_id) > 2
+                    && !source.is_empty()
+                {
+                    let slip_pct: u8 = match profile {
+                        BotProfile::Chaos => 13,
+                        BotProfile::Gambler => 12,
+                        BotProfile::Shark => 8,
+                        BotProfile::Turtle => 6,
+                        BotProfile::Grandmaster => 4,
+                    };
+                    let roll = det_roll_pct(
+                        state.seed,
+                        state.stats.total_turns,
+                        (player_id as u64) * 53 + 91,
+                    );
+                    if roll < slip_pct {
+                        // Pick the highest plausible card to try sneaking onto the pile.
+                        if let Some(bluff_card) =
+                            source.iter().max_by_key(|c| (c.rank.value(), c.id))
+                        {
+                            return GameAction::PlayCards {
+                                player_id,
+                                card_ids: vec![bluff_card.id],
+                            };
+                        }
+                    }
+                }
                 return GameAction::PickUpPile { player_id };
             }
 
