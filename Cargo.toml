@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/rustyhead-core",
     "crates/rustyhead-wasm",
+    "crates/rustyhead-server",
 ]
 
 [workspace.package]
